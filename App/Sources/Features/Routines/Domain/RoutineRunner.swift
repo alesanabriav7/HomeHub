@@ -1,0 +1,135 @@
+import Foundation
+import os
+
+/// Runs routines on time, once, and keeps trying when a device doesn't answer.
+///
+/// - Wakes for the next scheduled time, and at least once a minute (picks up edits, clock and time-zone changes).
+/// - On launch it looks back `grace`, so a run due just before a restart still happens.
+/// - Each scheduled time runs at most once (`lastRunAt`), even if checks overlap.
+/// - A run more than `grace` late (the Mac was asleep) is skipped and logged rather than surprising anyone hours later.
+/// - Failed actions are retried after refreshing their connection, on the `retryDelays` schedule.
+actor RoutineRunner {
+    private let routines: any RoutineRepository
+    private let devices: any DeviceRepository
+    private let connections: any ConnectionRepository
+    private let hub: DeviceHub
+    private let calendar: Calendar
+    private let now: @Sendable () -> Date
+    private let grace: TimeInterval
+    private let retryDelays: [Duration]
+
+    init(
+        routines: any RoutineRepository,
+        devices: any DeviceRepository,
+        connections: any ConnectionRepository,
+        hub: DeviceHub,
+        calendar: Calendar = .current,
+        grace: TimeInterval = 10 * 60,
+        retryDelays: [Duration] = [.seconds(20), .seconds(60), .seconds(180)],
+        now: @escaping @Sendable () -> Date = { .now }
+    ) {
+        self.routines = routines
+        self.devices = devices
+        self.connections = connections
+        self.hub = hub
+        self.calendar = calendar
+        self.grace = grace
+        self.retryDelays = retryDelays
+        self.now = now
+    }
+
+    func run() async {
+        Log.routines.info("Routine runner started")
+        var lastCheck = now().addingTimeInterval(-grace)
+        while !Task.isCancelled {
+            let enabled = ((try? await routines.all()) ?? []).filter(\.isEnabled)
+            let next = enabled.compactMap { $0.nextFire(after: lastCheck, calendar: calendar) }.min()
+            if let next { Log.routines.debug("Next routine at \(next, privacy: .public)") }
+            let wait = min(max(next.map { $0.timeIntervalSince(now()) } ?? 60, 0.5), 60)
+            try? await Task.sleep(for: .seconds(wait))
+            let current = now()
+            // Not awaited: a routine still retrying a device must not hold up the next check.
+            let window = (lastCheck, current)
+            Task { await self.runDue(since: window.0, until: window.1) }
+            lastCheck = current
+        }
+    }
+
+    /// Starts every enabled routine scheduled in `(start, end]` that hasn't run for that time yet.
+    /// Routines run concurrently, so one slow device doesn't delay another routine. Returns the ones started.
+    @discardableResult
+    func runDue(since start: Date, until end: Date) async -> [Routine] {
+        let all = (try? await routines.all()) ?? []
+        var due: [Routine] = []
+        for routine in all where routine.isEnabled {
+            guard let fire = routine.fireTime(after: start, upTo: end, calendar: calendar) else { continue }
+            if let lastRun = routine.lastRunAt, lastRun >= fire { continue }
+            guard end.timeIntervalSince(fire) <= grace else {
+                Log.routines.error("Skipped '\(routine.name, privacy: .public)': due \(fire, privacy: .public), \(Int(end.timeIntervalSince(fire) / 60)) min late (this device was asleep or HomeHub wasn't running)")
+                continue
+            }
+            // Claim the run before acting, so an overlapping check can't start it twice.
+            try? await routines.markRan(id: routine.id, at: end, failures: 0)
+            due.append(routine)
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for routine in due { group.addTask { await self.execute(routine) } }
+        }
+        return due
+    }
+
+    func execute(_ routine: Routine) async {
+        let started = ContinuousClock.now
+        Log.routines.info("Running '\(routine.name, privacy: .public)' (\(routine.actions.count) actions)")
+        var pending = routine.actions
+        var attempt = 0
+        while true {
+            pending = await attemptActions(pending, of: routine)
+            guard !pending.isEmpty, attempt < retryDelays.count, !Task.isCancelled else { break }
+            Log.routines.info("'\(routine.name, privacy: .public)': \(pending.count) actions failed; retry \(attempt + 1) of \(self.retryDelays.count) in \(String(describing: self.retryDelays[attempt]), privacy: .public)")
+            try? await Task.sleep(for: retryDelays[attempt])
+            attempt += 1
+            await refreshConnections(of: pending)
+        }
+        let failures = pending.count
+        if failures == 0 {
+            Log.routines.info("'\(routine.name, privacy: .public)' done: all \(routine.actions.count) actions succeeded in \(started.elapsedMilliseconds) ms")
+        } else {
+            Log.routines.error("'\(routine.name, privacy: .public)' finished with \(failures) of \(routine.actions.count) actions failing after \(attempt) retries")
+        }
+        try? await routines.markRan(id: routine.id, at: now(), failures: failures)
+    }
+
+    /// Returns the actions that didn't succeed.
+    private func attemptActions(_ actions: [RoutineAction], of routine: Routine) async -> [RoutineAction] {
+        let known = Dictionary(((try? await devices.all()) ?? []).map { ($0.id, $0) }) { first, _ in first }
+        return await withTaskGroup(of: RoutineAction?.self) { group in
+            for action in actions {
+                group.addTask { [hub] in
+                    guard let device = known[action.deviceID] else {
+                        Log.routines.error("'\(routine.name, privacy: .public)': device \(action.deviceID, privacy: .public) no longer exists")
+                        return action
+                    }
+                    do {
+                        try await hub.send(.setPower(action.turnOn), to: device)
+                        return nil
+                    } catch {
+                        return action
+                    }
+                }
+            }
+            var failed: [RoutineAction] = []
+            for await action in group { if let action { failed.append(action) } }
+            return failed
+        }
+    }
+
+    /// A device that failed may have changed address or dropped its session; re-reading its connection rebuilds both.
+    private func refreshConnections(of actions: [RoutineAction]) async {
+        let known = Dictionary(((try? await devices.all()) ?? []).map { ($0.id, $0) }) { first, _ in first }
+        let ids = Set(actions.compactMap { known[$0.deviceID]?.connectionID })
+        for id in ids {
+            if let connection = try? await connections.connection(id: id) { await hub.refresh(connection) }
+        }
+    }
+}

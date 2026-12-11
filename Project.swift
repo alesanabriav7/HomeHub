@@ -1,0 +1,67 @@
+import ProjectDescription
+
+let deploymentTargets: DeploymentTargets = .iOS("26.0")
+
+/// Set per machine, never committed:
+///   export TUIST_DEVELOPMENT_TEAM=ABCDE12345      # your Apple team ID
+///   export TUIST_BUNDLE_ID=com.yourname.homehub   # optional
+let developmentTeam = Environment.developmentTeam.getString(default: "")
+let bundleID = Environment.bundleId.getString(default: "com.example.homehub")
+
+let project = Project(
+    name: "HomeHub",
+    settings: .settings(base: [
+        "SWIFT_VERSION": "6.0",
+        "DEVELOPMENT_TEAM": .string(developmentTeam),
+        "CODE_SIGN_STYLE": "Automatic",
+        "MARKETING_VERSION": "0.1.0",
+        "CURRENT_PROJECT_VERSION": "1",
+    ]),
+    targets: [
+        .target(
+            name: "HomeHub",
+            destinations: [.iPhone, .iPad, .macCatalyst],
+            product: .app,
+            bundleId: bundleID,
+            deploymentTargets: deploymentTargets,
+            infoPlist: .extendingDefault(with: [
+                "CFBundleDisplayName": "HomeHub",
+                "CFBundleShortVersionString": "$(MARKETING_VERSION)",
+                "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
+                "UILaunchScreen": .dictionary([:]),
+                "NSLocalNetworkUsageDescription": "HomeHub finds and controls lights and plugs on your home network.",
+                "NSBonjourServices": .array(["_hue._tcp"]),
+                "NSBluetoothAlwaysUsageDescription": "HomeHub controls Govee lights nearby over Bluetooth.",
+                "NSHomeKitUsageDescription": "HomeHub uses Apple Home to turn on your TV when it's asleep.",
+                "NSAppTransportSecurity": .dictionary(["NSAllowsLocalNetworking": true]),
+            ]),
+            sources: ["App/Sources/**"],
+            resources: ["App/Resources/Assets.xcassets", "App/Resources/AppIcon.icon", "App/Resources/AppIcon-Bright.icon", "App/Resources/AppIcon-Twilight.icon"],
+            entitlements: .dictionary([
+                "com.apple.developer.homekit": true,
+                // Mac: sandboxed, talks to devices on the LAN (Govee replies arrive on a listening UDP port) and over Bluetooth.
+                "com.apple.security.app-sandbox": true,
+                "com.apple.security.network.client": true,
+                "com.apple.security.network.server": true,
+                "com.apple.security.device.bluetooth": true,
+            ]),
+            dependencies: [
+                .external(name: "GRDB"),
+            ],
+            // HomeKit, Bluetooth and the sandbox need a real development certificate on Mac, not ad-hoc signing.
+            settings: .settings(base: ["CODE_SIGN_IDENTITY[sdk=macosx*]": "Apple Development", "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES": "AppIcon-Bright AppIcon-Twilight", "ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS": "YES"])
+        ),
+        .target(
+            name: "HomeHubTests",
+            destinations: [.iPhone, .iPad, .macCatalyst],
+            product: .unitTests,
+            bundleId: "\(bundleID).tests",
+            deploymentTargets: deploymentTargets,
+            sources: ["App/Tests/**"],
+            dependencies: [
+                .target(name: "HomeHub"),
+                .external(name: "GRDB"),
+            ]
+        ),
+    ]
+)

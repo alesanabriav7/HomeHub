@@ -1,0 +1,153 @@
+import Foundation
+import Synchronization
+
+/// Composition root: the only place that chooses concrete implementations.
+nonisolated struct AppEnvironment: Sendable {
+    let connections: any ConnectionRepository
+    let devices: any DeviceRepository
+    let secrets: any SecretStore
+    let hub: DeviceHub
+    let scanner: any LocalDeviceScanning
+    let pairing: any ConnectionPairing
+    let routines: any RoutineRepository
+    let routineRunner: RoutineRunner
+    let scenes: any SceneRepository
+
+    static func live() throws -> AppEnvironment {
+        let database = try AppDatabase.onDisk()
+        let connections = GRDBConnectionRepository(database: database)
+        let devices = GRDBDeviceRepository(database: database)
+        let secrets = KeychainSecretStore(service: "\(AppIdentity.bundleID).connections")
+        let goveeTransport = GoveeLANTransport()
+        let goveeBluetooth = GoveeBLECentral()
+        #if PORTABLE
+        // HomeKit needs a provisioning profile, which an ad-hoc signed download can't have.
+        let tvPower: (any TVPowerControlling)? = nil
+        #else
+        let tvPower: (any TVPowerControlling)? = HomeKitTVPower()
+        #endif
+        let factory = LiveProviderFactory(secrets: secrets, goveeTransport: goveeTransport, tvPower: tvPower, goveeBluetooth: goveeBluetooth)
+        let hub = DeviceHub(connections: connections, devices: devices, factory: factory)
+        let routines = GRDBRoutineRepository(database: database)
+        return AppEnvironment(
+            connections: connections,
+            devices: devices,
+            secrets: secrets,
+            hub: hub,
+            scanner: CombinedScanner(scanners: [
+                LocalNetworkScanner(hueBonjour: BonjourHueDiscovery(), goveeTransport: goveeTransport),
+                GoveeBLEScanner(central: goveeBluetooth),
+            ]),
+            pairing: LivePairing(),
+            routines: routines,
+            routineRunner: RoutineRunner(routines: routines, devices: devices, connections: connections, hub: hub, calendar: .autoupdatingCurrent),
+            scenes: GRDBSceneRepository(database: database)
+        )
+    }
+
+    /// Deterministic, network-free data for previews, screenshots, and UI tests.
+    static func preview() throws -> AppEnvironment {
+        let database = try AppDatabase.inMemory()
+        let connections = GRDBConnectionRepository(database: database)
+        let devices = GRDBDeviceRepository(database: database)
+        try database.writer.write { db in
+            for connection in Fixtures.connections { try ConnectionRecord(connection).insert(db) }
+            for device in Fixtures.devices { try DeviceRecord(device).insert(db) }
+        }
+        let hub = DeviceHub(connections: connections, devices: devices, factory: FixtureProviderFactory())
+        let routines = GRDBRoutineRepository(database: database)
+        return AppEnvironment(
+            connections: connections,
+            devices: devices,
+            secrets: InMemorySecretStore(),
+            hub: hub,
+            scanner: FixtureScanner(),
+            pairing: FixturePairing(),
+            routines: routines,
+            routineRunner: RoutineRunner(routines: routines, devices: devices, connections: connections, hub: hub),
+            scenes: GRDBSceneRepository(database: database)
+        )
+    }
+}
+
+nonisolated enum Fixtures {
+    static let hueBridge = Connection(id: "hue", kind: .hue, name: "Living Room Bridge", host: "192.168.1.10", createdAt: .distantPast)
+    static let goveeStrip = Connection(id: "govee", kind: .govee, name: "Desk Strip", host: "192.168.1.20", createdAt: .distantPast)
+    static let tapoPlug = Connection(id: "tapo", kind: .tapo, name: "Coffee Maker", host: "192.168.1.30", createdAt: .distantPast)
+    static let livingRoomTV = Connection(id: "lg", kind: .lgWebOS, name: "Living Room TV", host: "192.168.1.40", createdAt: .distantPast)
+    static let connections = [hueBridge, goveeStrip, tapoPlug, livingRoomTV]
+
+    static let devices: [Device] = [
+        Device(
+            connectionID: hueBridge.id, nativeID: "1", name: "Sofa Lamp", kind: .light,
+            capabilities: [.power, .brightness, .color],
+            state: DeviceState(isOn: true, brightness: 0.8, color: RGBColor(red: 1, green: 0.75, blue: 0.45))
+        ),
+        Device(
+            connectionID: hueBridge.id, nativeID: "2", name: "Ceiling", kind: .light,
+            capabilities: [.power, .brightness],
+            state: DeviceState(isOn: false, brightness: 0.4)
+        ),
+        Device(
+            connectionID: goveeStrip.id, nativeID: goveeStrip.host, name: goveeStrip.name, kind: .light,
+            capabilities: [.power, .brightness, .color],
+            state: DeviceState(isOn: true, brightness: 0.5, color: RGBColor(red: 0.3, green: 0.4, blue: 1))
+        ),
+        Device(
+            connectionID: tapoPlug.id, nativeID: "plug-1", name: tapoPlug.name, kind: .plug,
+            capabilities: [.power],
+            state: DeviceState(isOn: false, isReachable: false)
+        ),
+        Device(
+            connectionID: livingRoomTV.id, nativeID: "aa:bb:cc:dd:ee:ff", name: livingRoomTV.name, kind: .tv,
+            capabilities: [.power, .volume, .mute, .inputs, .apps, .remote],
+            state: DeviceState(isOn: true, media: MediaState(
+                volume: 18,
+                isMuted: false,
+                currentSourceID: "HDMI_2",
+                inputs: [MediaSource(id: "HDMI_1", name: "HDMI 1"), MediaSource(id: "HDMI_2", name: "PS5"), MediaSource(id: "HDMI_3", name: "Sonos Beam")],
+                apps: [MediaSource(id: "netflix", name: "Netflix"), MediaSource(id: "youtube.leanback.v4", name: "YouTube"), MediaSource(id: "spotify-beehive", name: "Spotify")]
+            ))
+        ),
+    ]
+}
+
+nonisolated struct FixtureProviderFactory: DeviceProviderFactory {
+    func makeProvider(for connection: Connection) throws -> any DeviceProvider {
+        FixtureProvider(devices: Fixtures.devices.filter { $0.connectionID == connection.id })
+    }
+}
+
+nonisolated struct FixtureProvider: DeviceProvider {
+    let devices: [Device]
+    func fetchDevices() async throws -> [Device] { devices }
+    func send(_ command: DeviceCommand, to device: Device) async throws {}
+}
+
+nonisolated struct FixtureScanner: LocalDeviceScanning {
+    func scan() async -> [DiscoveredDevice] {
+        [
+            DiscoveredDevice(kind: .hue, host: "192.168.1.10", name: "Hue Bridge"),
+            DiscoveredDevice(kind: .govee, host: "192.168.1.21", name: "Govee 192.168.1.21"),
+            DiscoveredDevice(kind: .tapo, host: "192.168.1.31", name: "Tapo 192.168.1.31"),
+        ]
+    }
+}
+
+nonisolated struct FixturePairing: ConnectionPairing {
+    func pair(_ kind: ProviderKind, host: String) async throws -> ConnectionSecret? {
+        .tvClientKey("preview-key")
+    }
+}
+
+nonisolated final class InMemorySecretStore: SecretStore {
+    private let storage = Mutex<[Connection.ID: ConnectionSecret]>([:])
+
+    func secret(for connectionID: Connection.ID) throws -> ConnectionSecret? {
+        storage.withLock { $0[connectionID] }
+    }
+
+    func setSecret(_ secret: ConnectionSecret?, for connectionID: Connection.ID) throws {
+        storage.withLock { $0[connectionID] = secret }
+    }
+}
