@@ -13,6 +13,8 @@ nonisolated struct AppEnvironment: Sendable {
     let routineRunner: RoutineRunner
     let scenes: any SceneRepository
 
+    var control: HomeControl { HomeControl(devices: devices, scenes: scenes, hub: hub) }
+
     static func live() throws -> AppEnvironment {
         let database = try AppDatabase.onDisk()
         let connections = GRDBConnectionRepository(database: database)

@@ -9,6 +9,7 @@ struct SettingsView: View {
         #if targetEnvironment(macCatalyst)
         case routines
         #endif
+        case integrations
         case about
         var id: Self { self }
 
@@ -20,6 +21,7 @@ struct SettingsView: View {
             #if targetEnvironment(macCatalyst)
             case .routines: "Routines"
             #endif
+            case .integrations: "Integrations"
             case .about: "About"
             }
         }
@@ -32,6 +34,7 @@ struct SettingsView: View {
             #if targetEnvironment(macCatalyst)
             case .routines: "clock.fill"
             #endif
+            case .integrations: "waveform.circle.fill"
             case .about: "house.fill"
             }
         }
@@ -44,6 +47,7 @@ struct SettingsView: View {
             #if targetEnvironment(macCatalyst)
             case .routines: .blue
             #endif
+            case .integrations: .teal
             case .about: .purple
             }
         }
@@ -85,6 +89,7 @@ struct SettingsView: View {
                     #if targetEnvironment(macCatalyst)
                     case .routines: RoutinesSettingsPage(host: host)
                     #endif
+                    case .integrations: IntegrationsPage()
                     case .about: AboutPage()
                     }
                 }
@@ -107,7 +112,7 @@ struct SettingsView: View {
 // MARK: - Building blocks
 
 /// A titled group: section heading above a single frosted card, like the system's grouped settings.
-private struct SettingsGroup<Content: View>: View {
+struct SettingsGroup<Content: View>: View {
     let title: LocalizedStringKey
     var footer: LocalizedStringKey?
     @ViewBuilder let content: Content
@@ -128,7 +133,7 @@ private struct SettingsGroup<Content: View>: View {
     }
 }
 
-private struct SettingsPage<Content: View>: View {
+struct SettingsPage<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
         ScrollView {

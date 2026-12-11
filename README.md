@@ -5,8 +5,14 @@
 <h1 align="center">HomeHub</h1>
 
 <p align="center">
-  One app for the lights, plugs and TVs in your home, across brands.<br>
-  Everything runs on your own Wi-Fi and Bluetooth: no account, no cloud.
+  <b>Every light, plug and TV in your home in one app, controlled directly over your own Wi-Fi and Bluetooth.</b><br>
+  No accounts. No cloud. No hub to buy. Open source.
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><b>Download for Mac</b></a> ·
+  <a href="#build-from-source">Build for iPhone and iPad</a> ·
+  <a href="#add-a-new-brand">Add a brand in 4 steps</a>
 </p>
 
 <p align="center">
@@ -15,17 +21,102 @@
   <img src="docs/images/scene-editor.png" width="220" alt="Scene editor">
 </p>
 
-## What it does
+## Why HomeHub
 
-- **Brands:** Philips Hue, Govee (Wi-Fi and Bluetooth), TP-Link Tapo, LG webOS TVs, Samsung Tizen TVs.
-- **Guided setup:** finds devices on your network and walks you through pairing each one.
-- **Scenes:** built-in ones (Bright, Relax, Movie Night, Good Night) plus your own, e.g. "Office" = three lights at 90% cool white.
-- **Routines:** turn devices on or off at set times and days. The Mac app acts as the hub that runs them.
-- **TV remote:** power, volume, inputs, apps and a clickpad.
-- **Your style:** light and dark themes, glass or solid cards, alternate app icons, and names you choose for each device.
-- **Private by design:** device keys stay in the Keychain. Nothing leaves your network.
+Most smart homes end up as a folder of brand apps, each with its own account and cloud. Apple Home and Google Home tie them together only for devices that support their standards, or by routing your commands through each brand's servers. HomeHub talks to each device directly.
 
-Runs on Mac (Mac Catalyst), iPhone and iPad.
+| | **HomeHub** | Apple Home | Google Home | Brand apps |
+|---|:-:|:-:|:-:|:-:|
+| Hue, Govee, Tapo, LG and Samsung in one place | ✅ | HomeKit or Matter models only | Through each brand's cloud | One brand each |
+| Works with no account at all | ✅ | Needs an Apple Account | Needs a Google Account | Usually need one |
+| Commands stay on your network | ✅ | ✅ for HomeKit devices | Mostly through the cloud | Often through the cloud |
+| Govee **Bluetooth** lights | ✅ | ❌ | ❌ | Govee app only |
+| Automations without buying a hub | ✅ your Mac runs them | Needs an Apple TV or HomePod | Cloud or Nest hub | Per brand |
+| Local API and MCP for scripts and AI agents | ✅ | ❌ | ❌ | ❌ |
+| Add any brand yourself | ✅ open source | ❌ | ❌ | ❌ |
+
+## What makes it different
+
+### 🔒 Local first, private by design
+HomeHub speaks each brand's own local protocol: Hue's bridge API, Govee's LAN and Bluetooth protocols, Tapo's encrypted local protocol, LG webOS and Samsung Tizen remote control. Commands never leave your home, and keep working when the internet is down or a brand shuts its servers. Device keys live in the Keychain, and logs never contain them.
+
+### 🖥️ Your Mac is the hub
+No Apple TV, HomePod or bridge to buy. The Mac app runs your **routines** on time ("lights on at 7:00 on weekdays") and retries devices that don't answer. It stays awake while a routine is on, and can open at login.
+
+### 🤖 Control your home from AI agents and scripts
+A built-in **MCP server** lets Claude and other AI agents see and control your home: *"dim the office to 30% and make it warm."* The same local **REST API** works with Raycast, Stream Deck, shell scripts and `scripts/homehub`. It's token-protected, reachable only from your Mac unless you allow your network, and closed to web pages.
+
+### 🗣️ Siri, Shortcuts and Spotlight built in
+*"Run Office in HomeHub."* *"Turn off all lights in HomeHub."* Every scene and device becomes a Siri phrase and a Shortcuts action you can use in automations such as "when I arrive home" or "when Focus turns on". After a command, Siri shows a **live card** with power and brightness buttons. Scenes and devices also appear in Spotlight.
+
+### 🎬 Scenes across brands
+One tap sets Hue bulbs, Govee strips and Tapo plugs together: each device on or off, at the brightness and color you pick. Start from the built-ins (Bright, Relax, Movie Night, Good Night), customize them, or build your own: *Office* = three lights at 90% cool white.
+
+### 📺 A real TV remote
+For LG and Samsung TVs: power, volume, mute, inputs, apps and a clickpad, plus the TV's real model. It can wake an LG TV from deep sleep through Apple Home when you build from source.
+
+### ⚡ Setup that finds everything
+One scan over Bonjour, Wi-Fi and Bluetooth finds your bridges, lights, plugs and TVs. Then it walks you through each pairing: press the Hue button, accept the prompt on your TV, done. Devices keep the names you give them, and their details show the real model, type (strip, bulb, floor lamp…) and address.
+
+### 🎨 Made to feel at home on Apple platforms
+Translucent glass cards, 12 light and dark themes, alternate app icons and full dark mode. Native SwiftUI on **Mac, iPhone and iPad**.
+
+### 🧩 Add a brand in about 30 lines
+Every brand is one small adapter behind a two-method protocol. Write it, register it, and it works everywhere: Home screen, scenes, routines, Siri and the API. [See the guide](#add-a-new-brand).
+
+### Coming next
+- **Apple Home bridge:** bring Govee, Tapo and Samsung devices into Apple Home, Siri and Control Center, with HomeHub acting as a HomeKit bridge. It's in development.
+
+## Supported devices
+
+| Brand | Devices | How HomeHub talks to it |
+|---|---|---|
+| Philips Hue | Bulbs, strips and lamps through the Hue Bridge | Local bridge API (press the link button once) |
+| Govee | Wi-Fi lights and strips | LAN API (turn on *LAN Control* in the Govee app) |
+| Govee | Bluetooth lights | Bluetooth LE, no Wi-Fi needed |
+| TP-Link Tapo | Smart plugs and bulbs | Encrypted local protocol (your Tapo email and password, kept in the Keychain) |
+| LG | webOS TVs | Local webOS protocol (accept the prompt on the TV) |
+| Samsung | Tizen TVs and smart monitors | Local remote protocol (accept the prompt on the TV) |
+
+## Use the local API and AI agents (Mac)
+
+The Mac app can serve your home to scripts, Raycast, Stream Deck and AI agents. Turn it on in **Settings → Integrations → Local API & AI Agents**.
+
+- Only apps on this Mac can connect, unless you also allow other devices on your network.
+- Every request needs the token shown there (`Authorization: Bearer <token>`). **New Token** cuts off anything using the old one.
+
+**Claude Code and other MCP clients.** In Settings, use **Copy Claude Setup**, paste it in Terminal, then ask Claude things like “dim the office to 30% and make it warm”:
+
+```sh
+claude mcp add --transport http homehub http://127.0.0.1:8723/mcp --header "Authorization: Bearer <token>"
+```
+
+Tools: `list_devices`, `control_device`, `list_scenes`, `run_scene`, `set_all_lights`.
+
+**REST**
+
+| Request | Does |
+|---|---|
+| `GET /v1/devices` | Devices with their state (on, brightness 0–100, color, volume, input…) |
+| `GET /v1/devices/{name or id}` | One device |
+| `POST /v1/devices/{name or id}` | Change it: `{"on": true, "brightness": 40, "color": "warm white" or "#FF8800", "volume": 12, "input": "PS5", "app": "Netflix"}` |
+| `GET /v1/scenes` | Your scenes and the built-in ones |
+| `POST /v1/scenes/{name or id}/run` | Run a scene |
+| `POST /v1/lights` | `{"on": false}` turns every light off |
+
+```sh
+curl -H "Authorization: Bearer $HOMEHUB_TOKEN" http://127.0.0.1:8723/v1/devices
+```
+
+**Command line.** `scripts/homehub` wraps the API:
+
+```sh
+export HOMEHUB_TOKEN=hh_...
+scripts/homehub scene Office
+scripts/homehub dim "Sofa Lamp" 30
+scripts/homehub color "Desk Strip" "#FF8800"
+scripts/homehub lights off
+```
 
 ## Install on Mac
 

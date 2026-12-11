@@ -1,15 +1,66 @@
 {
-  "fill-specializations" : [
-    { "value" : { "linear-gradient" : [ "display-p3:1.0,1.0,1.0,1.00000", "display-p3:0.95,0.94,0.98,1.00000" ] } },
-    { "appearance" : "dark", "value" : { "linear-gradient" : [ "display-p3:0.16,0.15,0.19,1.00000", "display-p3:0.08,0.08,0.10,1.00000" ] } }
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "display-p3:1.0,1.0,1.0,1.00000",
+          "display-p3:0.95,0.94,0.98,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "display-p3:0.16,0.15,0.19,1.00000",
+          "display-p3:0.08,0.08,0.10,1.00000"
+        ]
+      }
+    }
   ],
-  "groups" : [
-    { "name" : "Window", "layers" : [ { "glass" : true, "image-name" : "window.png", "name" : "window" } ],
-      "shadow" : { "kind" : "layer-color", "opacity" : 0.5 }, "translucency" : { "enabled" : false, "value" : 0 } },
-    { "name" : "House", "layers" : [ { "glass" : true, "image-name" : "house-color.png", "name" : "house" } ],
-      "shadow" : { "kind" : "layer-color", "opacity" : 0.45 }, "translucency" : { "enabled" : true, "value" : 0.2 } },
-    { "name" : "Signal", "layers" : [ { "glass" : true, "image-name" : "signal-color.png", "name" : "signal", "opacity" : 0.9 } ],
-      "shadow" : { "kind" : "layer-color", "opacity" : 0.3 }, "translucency" : { "enabled" : true, "value" : 0.4 } }
+  "groups": [
+    {
+      "name": "House",
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "house-color.png",
+          "name": "house"
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.45
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.2
+      }
+    },
+    {
+      "name": "Signal",
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "signal-color.png",
+          "name": "signal",
+          "opacity": 0.9
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.3
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.4
+      }
+    }
   ],
-  "supported-platforms" : { "circles" : [ "watchOS" ], "squares" : "shared" }
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
 }

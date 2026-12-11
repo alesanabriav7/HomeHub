@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Control HomeHub from the terminal through its local API (Settings → Integrations on the Mac).
+#
+#   export HOMEHUB_TOKEN=hh_...            # Settings → Integrations → Copy Token
+#   homehub devices                        # list devices and their state
+#   homehub on "Desk Strip"                # turn on / off
+#   homehub off "Desk Strip"
+#   homehub dim "Sofa Lamp" 30             # brightness 1–100
+#   homehub color "Sofa Lamp" "warm white" # or "#FF8800"
+#   homehub scenes                         # list scenes
+#   homehub scene Office                   # run a scene
+#   homehub lights off                     # every light on or off
+set -euo pipefail
+
+url="${HOMEHUB_URL:-http://127.0.0.1:8723}"
+token="${HOMEHUB_TOKEN:?Set HOMEHUB_TOKEN (HomeHub → Settings → Integrations → Copy Token)}"
+
+api() {
+  local method="$1" path="$2" body="${3:-}"
+  curl -sS --fail-with-body -X "$method" -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    ${body:+--data "$body"} "$url$path"
+  echo
+}
+
+enc() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
+str() { python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$1"; }
+
+case "${1:-}" in
+  devices) api GET /v1/devices ;;
+  scenes)  api GET /v1/scenes ;;
+  on|off)  api POST "/v1/devices/$(enc "${2:?device name}")" "{\"on\": $([[ $1 == on ]] && echo true || echo false)}" ;;
+  dim)     api POST "/v1/devices/$(enc "${2:?device name}")" "{\"brightness\": ${3:?1-100}}" ;;
+  color)   api POST "/v1/devices/$(enc "${2:?device name}")" "{\"color\": $(str "${3:?color}")}" ;;
+  scene)   api POST "/v1/scenes/$(enc "${2:?scene name}")/run" ;;
+  lights)  api POST /v1/lights "{\"on\": $([[ ${2:?on or off} == on ]] && echo true || echo false)}" ;;
+  *)       sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

@@ -55,6 +55,8 @@ nonisolated enum ConnectionSecret: Codable, Hashable, Sendable {
     case tapoAccount(email: String, password: String)
     /// LG SSAP client key or Samsung remote token, issued after the user accepts the prompt on the TV.
     case tvClientKey(String)
+    /// HomeHub's own local API token, which tools on this Mac present to control the home.
+    case accessToken(String)
 }
 
 nonisolated enum ConnectionError: Error, Equatable {

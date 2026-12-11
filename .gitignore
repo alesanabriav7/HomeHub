@@ -5,3 +5,4 @@ Tuist/.build/
 screenshots/current/
 build/
 dist/
+.claude/
