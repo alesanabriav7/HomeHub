@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/app-icon-appearances.png" width="560" alt="HomeHub app icon in light, dark, clear and tinted appearances">
+  <img src="docs/images/icon.png" width="160" alt="HomeHub app icon">
 </p>
 
 <h1 align="center">HomeHub</h1>
