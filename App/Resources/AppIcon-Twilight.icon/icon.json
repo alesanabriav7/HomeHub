@@ -1,6 +1,24 @@
 {
   "groups": [
     {
+      "name": "Door",
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "door.png",
+          "name": "door"
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
       "name": "House",
       "layers": [
         {
@@ -13,7 +31,7 @@
             },
             {
               "appearance": "dark",
-              "value": 0.92
+              "value": 0.94
             }
           ]
         }
@@ -24,34 +42,7 @@
       },
       "translucency": {
         "enabled": true,
-        "value": 0.35
-      }
-    },
-    {
-      "name": "Signal",
-      "layers": [
-        {
-          "glass": true,
-          "image-name": "signal.png",
-          "name": "signal",
-          "opacity-specializations": [
-            {
-              "value": 0.85
-            },
-            {
-              "appearance": "dark",
-              "value": 0.7
-            }
-          ]
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.35
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.6
+        "value": 0.25
       }
     },
     {
@@ -60,16 +51,7 @@
         {
           "glass": false,
           "image-name": "backdrop-dark.png",
-          "name": "backdrop",
-          "hidden-specializations": [
-            {
-              "value": false
-            },
-            {
-              "appearance": "tinted",
-              "value": true
-            }
-          ]
+          "name": "backdrop"
         }
       ]
     }
