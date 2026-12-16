@@ -51,13 +51,13 @@ Most smart homes end up as a folder of brand apps, each with its own account and
 HomeHub speaks each brand's own local protocol: Hue's bridge API, Govee's LAN and Bluetooth protocols, Tapo's encrypted local protocol, LG webOS and Samsung Tizen remote control. Commands never leave your home, and keep working when the internet is down or a brand shuts its servers. Device keys live in the Keychain, and logs never contain them.
 
 ### 🖥️ Your Mac is the hub
-No Apple TV, HomePod or bridge to buy. The Mac app runs your **routines** on time ("lights on at 7:00 on weekdays") and retries devices that don't answer. It stays awake while a routine is on, and can open at login.
+No Apple TV, HomePod or bridge to buy. The Mac app runs your **routines** on time ("lights on at 7:00 on weekdays") or by temperature ("fan plug on above 27 °C") and retries devices that don't answer. It stays awake while a routine is on, and can open at login.
 
 ### 🤖 Control your home from AI agents and scripts
 A built-in **MCP server** lets Claude and other AI agents see and control your home: *"dim the office to 30% and make it warm."* The same local **REST API** works with Raycast, Stream Deck, shell scripts and `scripts/homehub`. It's token-protected, reachable only from your Mac unless you allow your network, and closed to web pages.
 
 ### 🗣️ Siri, Shortcuts and Spotlight built in
-*"Run Office in HomeHub."* *"Turn off all lights in HomeHub."* Every scene and device becomes a Siri phrase and a Shortcuts action you can use in automations such as "when I arrive home" or "when Focus turns on". After a command, Siri shows a **live card** with power and brightness buttons. Scenes and devices also appear in Spotlight.
+*"Run Office in HomeHub."* *"Toggle Desk Lamp in HomeHub."* *"What's the temperature of Office in HomeHub?"* Every scene, device and sensor becomes a Siri phrase and a Shortcuts action you can use in automations such as "when I arrive home" or "when Focus turns on". Sensors are read-only: you ask them, you don't switch them. After a command, Siri shows a **live card** with power and brightness buttons. Scenes, devices and sensors also appear in Spotlight. [See every action](#siri-and-shortcuts).
 
 ### 🎬 Scenes across brands
 One tap sets Hue bulbs, Govee strips and Tapo plugs together: each device on or off, at the brightness and color you pick. Start from the built-ins (Bright, Relax, Movie Night, Good Night), customize them, or build your own: *Office* = three lights at 90% cool white.
@@ -105,6 +105,31 @@ HomeHub sends the device your Wi-Fi and a local account it creates once and keep
 > A device set up this way isn't linked to a TP-Link account, so the Tapo app can't see it. To move it to the Tapo app, reset it and set it up there. If the local account is lost, a reset is the only way back.
 >
 > On iPhone and iPad, joining the setup Wi-Fi automatically needs the Hotspot Configuration capability, which requires a paid Apple Developer team. Without it, join the `Tapo_…` network in Settings → Wi-Fi.
+
+## Siri and Shortcuts
+
+Every action works by voice, in the Shortcuts app and in Spotlight. For actions that take a device, scene or sensor, iOS also adds a ready-made shortcut for each one you have, such as **Toggle Desk Lamp** or **Temperature of Office**. Siri only knows the devices added on that iPhone, iPad or Mac.
+
+| Action | What it does | Say to Siri |
+|---|---|---|
+| **Run Scene** | Sets a scene | "Run Office in HomeHub" |
+| **Turn On Device** / **Turn Off Device** | Lights, plugs and TVs | "Turn on Desk Lamp in HomeHub" |
+| **Toggle Device** | On if it's off, off if it's on | "Toggle Desk Lamp in HomeHub" |
+| **Set Brightness** | 1–100 % | "Set brightness of Desk Lamp in HomeHub" |
+| **Set Light Color** | Warm white, blue, pink… | "Change the color of Desk Lamp in HomeHub" |
+| **Turn All Lights On or Off** | Every light at once | "Turn off all lights in HomeHub" |
+| **Get Device Status** | Reads a device now: **Is On**, **Brightness**, **Is Reachable** | "How is Desk Lamp in HomeHub" |
+| **Get Sensor Reading** | Reads a sensor now: **Temperature**, **Humidity**, **Is Reachable**. Read-only | "What's the temperature of Office in HomeHub" |
+
+Sensors only appear in **Get Sensor Reading**. They aren't offered in the on, off, toggle, brightness or color actions.
+
+**Use the readings in automations.** The two Get actions return values that later Shortcuts steps can compare. For example, as a personal automation every hour:
+
+1. **Get Sensor Reading** of *Office*
+2. **If** *Temperature* is greater than *27*
+3. **Turn On Device** *Fan Plug*
+
+To have the Mac do this on its own, without Shortcuts, use a [temperature routine](#️-your-mac-is-the-hub) instead: **Routines → + → When: Temperature**.
 
 ## Use the local API and AI agents (Mac)
 

@@ -5,12 +5,15 @@ import CoreSpotlight
 nonisolated enum SpotlightIndexer {
     static func run(control: HomeControl, devices: any DeviceRepository, scenes: any SceneRepository) async {
         async let devicesIndexed: Void = keepIndexed(devices.observeAll()) { _ in
-            try await control.allDevices().map(DeviceEntity.init)
+            try await control.allDevices().filter(DeviceEntity.controls).map(DeviceEntity.init)
+        }
+        async let sensorsIndexed: Void = keepIndexed(devices.observeAll()) { _ in
+            try await control.allDevices().filter(SensorEntity.reads).map(SensorEntity.init)
         }
         async let scenesIndexed: Void = keepIndexed(scenes.observeAll()) { _ in
             try await control.allScenes().map(SceneEntity.init)
         }
-        _ = await (devicesIndexed, scenesIndexed)
+        _ = await (devicesIndexed, sensorsIndexed, scenesIndexed)
     }
 
     private static func keepIndexed<Element: Sendable, Entity: IndexedEntity>(

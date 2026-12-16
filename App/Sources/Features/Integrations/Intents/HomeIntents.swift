@@ -79,7 +79,7 @@ struct ToggleDeviceIntent: AppIntent {
 
 struct GetDeviceStatusIntent: AppIntent {
     static let title: LocalizedStringResource = "Get Device Status"
-    static let description = IntentDescription("Reads a device now: whether it's on, its brightness, or a sensor's temperature and humidity. Use the result in later actions, such as If Temperature is greater than 27.")
+    static let description = IntentDescription("Reads a device now: whether it's on and its brightness. Use the result in later actions, such as If Is On is false.")
     static let supportedModes: IntentModes = .background
 
     @Parameter(title: "Device") var device: DeviceEntity
@@ -93,6 +93,25 @@ struct GetDeviceStatusIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<DeviceEntity> & ProvidesDialog & ShowsSnippetIntent {
         let current = try await DeviceEntity(control.refreshed(matching: device.id))
         return .result(value: current, dialog: "\(current.name): \(current.status)", snippetIntent: DeviceSnippetIntent(device: current))
+    }
+}
+
+struct GetSensorReadingIntent: AppIntent {
+    static let title: LocalizedStringResource = "Get Sensor Reading"
+    static let description = IntentDescription("Reads a sensor's temperature and humidity now. Use the result in later actions, such as If Temperature is greater than 27.")
+    static let supportedModes: IntentModes = .background
+
+    @Parameter(title: "Sensor") var sensor: SensorEntity
+    @Dependency var control: HomeControl
+
+    init() {}
+    init(sensor: SensorEntity) { self.sensor = sensor }
+
+    static var parameterSummary: some ParameterSummary { Summary("Get the reading of \(\.$sensor)") }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<SensorEntity> & ProvidesDialog {
+        let current = try await SensorEntity(control.refreshed(matching: sensor.id))
+        return .result(value: current, dialog: "\(current.name): \(current.reading)")
     }
 }
 
@@ -217,7 +236,7 @@ struct DeviceSnippetView: View {
         HStack(spacing: 14) {
             Image(systemName: device.symbol)
                 .font(.title2)
-                .foregroundStyle(device.kind == .sensor ? AnyShapeStyle(.orange) : device.isOn ? AnyShapeStyle(.yellow) : AnyShapeStyle(.secondary))
+                .foregroundStyle(device.isOn ? AnyShapeStyle(.yellow) : AnyShapeStyle(.secondary))
                 .frame(width: 44, height: 44)
                 .background(.fill.tertiary, in: .circle)
             VStack(alignment: .leading, spacing: 2) {
@@ -225,7 +244,7 @@ struct DeviceSnippetView: View {
                 Text(device.status).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            if device.hasPower, device.brightness != nil, device.isOn {
+            if device.brightness != nil, device.isOn {
                 Button(intent: AdjustDeviceIntent(device: device, adjustment: .dimmer)) {
                     Image(systemName: "sun.min")
                 }
@@ -235,13 +254,11 @@ struct DeviceSnippetView: View {
                 }
                 .accessibilityLabel("Brighter")
             }
-            if device.hasPower {
-                Button(intent: AdjustDeviceIntent(device: device, adjustment: .toggle)) {
-                    Image(systemName: "power")
-                }
-                .tint(device.isOn ? .orange : .gray)
-                .accessibilityLabel(device.isOn ? "Turn Off" : "Turn On")
+            Button(intent: AdjustDeviceIntent(device: device, adjustment: .toggle)) {
+                Image(systemName: "power")
             }
+            .tint(device.isOn ? .orange : .gray)
+            .accessibilityLabel(device.isOn ? "Turn Off" : "Turn On")
         }
         .buttonStyle(.bordered)
         .buttonBorderShape(.circle)
@@ -292,13 +309,19 @@ nonisolated struct HomeHubShortcuts: AppShortcutsProvider {
         )
         AppShortcut(
             intent: GetDeviceStatusIntent(),
-            phrases: [
-                "How is \(\.$device) in \(.applicationName)",
-                "Check \(\.$device) in \(.applicationName)",
-                "What's the temperature of \(\.$device) in \(.applicationName)",
-            ],
+            phrases: ["How is \(\.$device) in \(.applicationName)", "Get the status of \(\.$device) in \(.applicationName)"],
             shortTitle: "Status",
             systemImageName: "gauge.with.dots.needle.50percent"
+        )
+        AppShortcut(
+            intent: GetSensorReadingIntent(),
+            phrases: [
+                "What's the temperature of \(\.$sensor) in \(.applicationName)",
+                "Check \(\.$sensor) in \(.applicationName)",
+                "\(.applicationName) temperature of \(\.$sensor)",
+            ],
+            shortTitle: "Temperature",
+            systemImageName: "thermometer.medium"
         )
         AppShortcut(
             intent: SetAllLightsIntent(),

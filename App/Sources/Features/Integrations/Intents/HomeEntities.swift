@@ -1,7 +1,7 @@
 import AppIntents
 import CoreSpotlight
 
-/// A device as Siri, Shortcuts and Spotlight see it.
+/// A device you can control (light, plug, TV) as Siri, Shortcuts and Spotlight see it. Sensors are `SensorEntity`.
 nonisolated struct DeviceEntity: IndexedEntity {
     static var typeDisplayRepresentation: TypeDisplayRepresentation {
         TypeDisplayRepresentation(name: "Device", numericFormat: "\(placeholder: .int) devices")
@@ -13,9 +13,7 @@ nonisolated struct DeviceEntity: IndexedEntity {
     let kind: DeviceKind
     let isOn: Bool
     let isReachable: Bool
-    let hasPower: Bool
     let brightness: Double?
-    let climate: ClimateReading?
 
     init(_ device: Device) {
         id = device.id
@@ -23,20 +21,16 @@ nonisolated struct DeviceEntity: IndexedEntity {
         kind = device.kind
         isOn = device.state.isOn
         isReachable = device.canControl
-        hasPower = device.capabilities.contains(.power)
         brightness = device.capabilities.contains(.brightness) ? device.state.brightness : nil
-        climate = device.state.climate
     }
 
-    // What Shortcuts can read, compare and pass on, e.g. "If Temperature is greater than 27".
+    static func controls(_ device: Device) -> Bool { device.kind != .sensor }
+
+    // What Shortcuts can read, compare and pass on, e.g. "If Is On is false".
     @ComputedProperty(title: "Name") var deviceName: String { name }
     @ComputedProperty(title: "Is On") var poweredOn: Bool { isOn }
     @ComputedProperty(title: "Is Reachable") var reachable: Bool { isReachable }
     @ComputedProperty(title: "Brightness") var brightnessPercent: Int? { brightness.map { Int(($0 * 100).rounded()) } }
-    @ComputedProperty(title: "Temperature") var temperature: Measurement<UnitTemperature>? {
-        climate?.celsius.map { Measurement(value: $0, unit: .celsius) }
-    }
-    @ComputedProperty(title: "Humidity") var humidityPercent: Int? { climate?.humidity }
 
     var symbol: String {
         switch kind {
@@ -49,7 +43,6 @@ nonisolated struct DeviceEntity: IndexedEntity {
 
     var status: LocalizedStringResource {
         guard isReachable else { return "Not responding" }
-        if let climate, !hasPower { return "\(climate.formatted)" }
         guard isOn else { return "Off" }
         if let brightness { return "On, \(Int((brightness * 100).rounded()))%" }
         return "On"
@@ -72,17 +65,82 @@ struct DeviceEntityQuery: EntityStringQuery {
 
     func entities(for identifiers: [DeviceEntity.ID]) async throws -> [DeviceEntity] {
         let wanted = Set(identifiers)
-        return try await control.allDevices().filter { wanted.contains($0.id) }.map(DeviceEntity.init)
+        return try await control.allDevices().filter { DeviceEntity.controls($0) && wanted.contains($0.id) }.map(DeviceEntity.init)
     }
 
     func entities(matching string: String) async throws -> [DeviceEntity] {
         try await control.allDevices()
-            .filter { $0.name.localizedStandardContains(string) }
+            .filter { DeviceEntity.controls($0) && $0.name.localizedStandardContains(string) }
             .map(DeviceEntity.init)
     }
 
     func suggestedEntities() async throws -> [DeviceEntity] {
-        try await control.allDevices().map(DeviceEntity.init)
+        try await control.allDevices().filter(DeviceEntity.controls).map(DeviceEntity.init)
+    }
+}
+
+/// A temperature sensor as Siri, Shortcuts and Spotlight see it: read-only, nothing to turn on or off.
+nonisolated struct SensorEntity: IndexedEntity {
+    static var typeDisplayRepresentation: TypeDisplayRepresentation {
+        TypeDisplayRepresentation(name: "Sensor", numericFormat: "\(placeholder: .int) sensors")
+    }
+    static var defaultQuery: SensorEntityQuery { SensorEntityQuery() }
+
+    let id: String
+    let name: String
+    let isReachable: Bool
+    let climate: ClimateReading?
+
+    init(_ device: Device) {
+        id = device.id
+        name = device.name
+        isReachable = device.state.isReachable
+        climate = device.state.climate
+    }
+
+    static func reads(_ device: Device) -> Bool { device.kind == .sensor }
+
+    // What Shortcuts can read, compare and pass on, e.g. "If Temperature is greater than 27".
+    @ComputedProperty(title: "Name") var sensorName: String { name }
+    @ComputedProperty(title: "Temperature") var temperature: Measurement<UnitTemperature>? {
+        climate?.celsius.map { Measurement(value: $0, unit: .celsius) }
+    }
+    @ComputedProperty(title: "Humidity") var humidityPercent: Int? { climate?.humidity }
+    @ComputedProperty(title: "Is Reachable") var reachable: Bool { isReachable }
+
+    var reading: LocalizedStringResource {
+        guard isReachable, let climate else { return "Not responding" }
+        return "\(climate.formatted)"
+    }
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(name)", subtitle: reading, image: .init(systemName: "thermometer.medium"))
+    }
+
+    var attributeSet: CSSearchableItemAttributeSet {
+        let attributes = defaultAttributeSet
+        attributes.displayName = name
+        attributes.keywords = ["HomeHub", "sensor", "temperature", "humidity"]
+        return attributes
+    }
+}
+
+struct SensorEntityQuery: EntityStringQuery {
+    @Dependency var control: HomeControl
+
+    func entities(for identifiers: [SensorEntity.ID]) async throws -> [SensorEntity] {
+        let wanted = Set(identifiers)
+        return try await control.allDevices().filter { SensorEntity.reads($0) && wanted.contains($0.id) }.map(SensorEntity.init)
+    }
+
+    func entities(matching string: String) async throws -> [SensorEntity] {
+        try await control.allDevices()
+            .filter { SensorEntity.reads($0) && $0.name.localizedStandardContains(string) }
+            .map(SensorEntity.init)
+    }
+
+    func suggestedEntities() async throws -> [SensorEntity] {
+        try await control.allDevices().filter(SensorEntity.reads).map(SensorEntity.init)
     }
 }
 
