@@ -48,5 +48,7 @@ mkdir -p "$dist"
 zip="$dist/HomeHub-$version-mac.zip"
 rm -f "$zip"
 ditto -c -k --keepParent "$app" "$zip"
+# The zip is the product; a loose copy would show up in Spotlight as a second, empty HomeHub.
+rm -rf "$app"
 shasum -a 256 "$zip" | tee "$zip.sha256"
 echo "Built $zip"

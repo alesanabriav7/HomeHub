@@ -203,8 +203,11 @@ struct SetupView: View {
                         .font(.largeTitle)
                         .foregroundStyle(.tint)
                         .accessibilityHidden(true)
-                    Text("Sign In to \(device.name)")
+                    Text("Sign In with TP-Link")
                         .font(.title3.bold())
+                    Text(device.name)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                     Text("\(viewModel.position + 1) of \(viewModel.queue.count)")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -224,7 +227,7 @@ struct SetupView: View {
                     .submitLabel(.go)
                     .onSubmit { if canConnect { run { await viewModel.pairCurrent() } } }
             } footer: {
-                Text("This device uses another account. If you set it up in the Tapo app, use your TP-Link email and password. They're kept only in this device's Keychain.")
+                Text("Use the TP-Link account from the Tapo app. Tapo devices only let their owner connect, so HomeHub needs it to read and control this device and its sensors on your Wi-Fi. It's never sent to TP-Link or any cloud: it stays in this device's Keychain and is used only to talk to the device on your network.")
             }
         }
         .formStyle(.grouped)

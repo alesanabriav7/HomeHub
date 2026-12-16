@@ -55,5 +55,7 @@ fi
 pkill -f "$target/Contents/MacOS/HomeHub" 2>/dev/null && sleep 1 || true
 rm -rf "$target"
 ditto "$app" "$target"
+# Leave a single HomeHub on this Mac: Spotlight and Launchpad would otherwise also offer the build copy.
+rm -rf "$app"
 open "$target"
 echo "Installed HomeHub $version ($expected, team $team)."
