@@ -8,6 +8,8 @@ import os
 /// - Each scheduled time runs at most once (`lastRunAt`), even if checks overlap.
 /// - A run more than `grace` late (the Mac was asleep) is skipped and logged rather than surprising anyone hours later.
 /// - Failed actions are retried after refreshing their connection, on the `retryDelays` schedule.
+/// - Temperature routines read their sensors every `sensorInterval` and run when the reading crosses the threshold,
+///   once per crossing. A reading that already meets the condition when HomeHub starts counts as a crossing.
 actor RoutineRunner {
     private let routines: any RoutineRepository
     private let devices: any DeviceRepository
@@ -17,6 +19,9 @@ actor RoutineRunner {
     private let now: @Sendable () -> Date
     private let grace: TimeInterval
     private let retryDelays: [Duration]
+    private let sensorInterval: Duration
+    /// Whether each temperature routine's condition held at the last reading, to run only when it starts holding.
+    private var temperatureMet: [Routine.ID: Bool] = [:]
 
     init(
         routines: any RoutineRepository,
@@ -26,8 +31,10 @@ actor RoutineRunner {
         calendar: Calendar = .current,
         grace: TimeInterval = 10 * 60,
         retryDelays: [Duration] = [.seconds(20), .seconds(60), .seconds(180)],
+        sensorInterval: Duration = .seconds(60),
         now: @escaping @Sendable () -> Date = { .now }
     ) {
+        self.sensorInterval = sensorInterval
         self.routines = routines
         self.devices = devices
         self.connections = connections
@@ -39,6 +46,13 @@ actor RoutineRunner {
     }
 
     func run() async {
+        await withDiscardingTaskGroup { group in
+            group.addTask { await self.runSchedule() }
+            group.addTask { await self.watchTemperatures() }
+        }
+    }
+
+    private func runSchedule() async {
         Log.routines.info("Routine runner started")
         var lastCheck = now().addingTimeInterval(-grace)
         while !Task.isCancelled {
@@ -70,6 +84,51 @@ actor RoutineRunner {
             }
             // Claim the run before acting, so an overlapping check can't start it twice.
             try? await routines.markRan(id: routine.id, at: end, failures: 0)
+            due.append(routine)
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for routine in due { group.addTask { await self.execute(routine) } }
+        }
+        return due
+    }
+
+    private func watchTemperatures() async {
+        while !Task.isCancelled {
+            await checkTemperatures()
+            try? await Task.sleep(for: sensorInterval)
+        }
+    }
+
+    /// Reads the sensors that enabled temperature routines watch, then runs the routines whose condition just started holding.
+    @discardableResult
+    func checkTemperatures() async -> [Routine] {
+        let watching = ((try? await routines.all()) ?? []).filter { $0.isEnabled && $0.temperature != nil }
+        guard !watching.isEmpty else { return [] }
+        let sensorIDs = Set(watching.compactMap(\.temperature?.sensorID))
+        let before = (try? await devices.all()) ?? []
+        for id in Set(before.filter { sensorIDs.contains($0.id) }.map(\.connectionID)) {
+            if let connection = try? await connections.connection(id: id) { await hub.refresh(connection) }
+        }
+        let readings = Dictionary(((try? await devices.all()) ?? []).compactMap { device in
+            sensorIDs.contains(device.id) && device.state.isReachable ? device.state.climate?.celsius.map { (device.id, $0) } : nil
+        }) { first, _ in first }
+        return await evaluate(readings)
+    }
+
+    /// Runs each enabled temperature routine, active today, whose condition holds now but didn't at the last reading.
+    @discardableResult
+    func evaluate(_ readings: [Device.ID: Double]) async -> [Routine] {
+        let all = (try? await routines.all()) ?? []
+        let today = calendar.component(.weekday, from: now())
+        var due: [Routine] = []
+        for routine in all where routine.isEnabled {
+            guard let trigger = routine.temperature, let reading = readings[trigger.sensorID] else { continue }
+            let met = trigger.isMet(by: reading)
+            let wasMet = temperatureMet[routine.id]
+            temperatureMet[routine.id] = met
+            guard met, wasMet != true, routine.weekdays.contains(today) else { continue }
+            Log.routines.info("'\(routine.name, privacy: .public)': \(reading, privacy: .public) °C is \(trigger.isAbove ? "above" : "below", privacy: .public) \(trigger.celsius, privacy: .public) °C")
+            try? await routines.markRan(id: routine.id, at: now(), failures: 0)
             due.append(routine)
         }
         await withTaskGroup(of: Void.self) { group in

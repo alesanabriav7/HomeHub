@@ -1,6 +1,7 @@
 import Foundation
 
-/// Turns devices on or off at a time of day, on chosen weekdays. Runs on whichever device hosts the hub (the Mac).
+/// Turns devices on or off at a time of day, or when a sensor crosses a temperature, on chosen weekdays.
+/// Runs on whichever device hosts the hub (the Mac).
 nonisolated struct Routine: Identifiable, Hashable, Codable, Sendable {
     let id: String
     var name: String
@@ -13,6 +14,8 @@ nonisolated struct Routine: Identifiable, Hashable, Codable, Sendable {
     var lastRunAt: Date?
     /// Actions that still failed after every retry on the last run; 0 means everything worked.
     var lastRunFailures: Int?
+    /// Set for temperature routines, which ignore `hour` and `minute` and use `weekdays` as the days they're active.
+    var temperature: TemperatureTrigger?
 
     static let everyDay: Set<Int> = Set(1...7)
 
@@ -20,10 +23,11 @@ nonisolated struct Routine: Identifiable, Hashable, Codable, Sendable {
         Routine(id: UUID().uuidString, name: name, isEnabled: true, hour: hour, minute: minute, weekdays: weekdays, actions: actions, lastRunAt: nil, lastRunFailures: nil)
     }
 
-    var isValid: Bool { !weekdays.isEmpty && !actions.isEmpty }
+    var isValid: Bool { !weekdays.isEmpty && !actions.isEmpty && temperature?.sensorID.isEmpty != true }
 
-    /// The first time this routine fires strictly after `date`.
+    /// The first time this routine fires strictly after `date`. Temperature routines have no scheduled time.
     func nextFire(after date: Date, calendar: Calendar) -> Date? {
+        guard temperature == nil else { return nil }
         let startOfDay = calendar.startOfDay(for: date)
         for offset in 0...7 {
             guard let day = calendar.date(byAdding: .day, value: offset, to: startOfDay),
@@ -40,6 +44,17 @@ nonisolated struct Routine: Identifiable, Hashable, Codable, Sendable {
     func fireTime(after start: Date, upTo end: Date, calendar: Calendar) -> Date? {
         guard let fire = nextFire(after: start, calendar: calendar), fire <= end else { return nil }
         return fire
+    }
+}
+
+/// Fires when a sensor's reading crosses `celsius`, upward (`isAbove`) or downward.
+nonisolated struct TemperatureTrigger: Hashable, Codable, Sendable {
+    var sensorID: Device.ID
+    var isAbove: Bool
+    var celsius: Double
+
+    func isMet(by reading: Double) -> Bool {
+        isAbove ? reading > celsius : reading < celsius
     }
 }
 

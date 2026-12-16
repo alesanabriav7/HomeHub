@@ -5,6 +5,7 @@ import Observation
 final class RoutinesViewModel {
     private(set) var routines: [Routine] = []
     private(set) var devices: [Device] = []
+    private(set) var sensors: [Device] = []
     private(set) var hasLoaded = false
     var errorMessage: String?
 
@@ -20,8 +21,10 @@ final class RoutinesViewModel {
 
     func observe() async {
         do {
-            devices = try await deviceRepository.all().filter { $0.capabilities.contains(.power) }
+            let all = try await deviceRepository.all()
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            devices = all.filter { $0.capabilities.contains(.power) }
+            sensors = all.filter { $0.capabilities.contains(.temperature) }
             for try await routines in repository.observeAll() {
                 self.routines = routines
                 hasLoaded = true
@@ -32,12 +35,12 @@ final class RoutinesViewModel {
         }
     }
 
-    func device(id: Device.ID) -> Device? { devices.first { $0.id == id } }
+    func device(id: Device.ID) -> Device? { devices.first { $0.id == id } ?? sensors.first { $0.id == id } }
 
     func save(_ routine: Routine) async {
         do {
             try await repository.save(routine)
-            Log.routines.info("Saved '\(routine.name, privacy: .public)' at \(routine.hour):\(routine.minute), \(routine.actions.count) actions, enabled \(routine.isEnabled)")
+            Log.routines.info("Saved '\(routine.name, privacy: .public)' (\(routine.temperature == nil ? "at \(routine.hour):\(routine.minute)" : "temperature", privacy: .public)), \(routine.actions.count) actions, enabled \(routine.isEnabled)")
         } catch {
             errorMessage = String(localized: "The routine couldn't be saved. Try again.")
         }

@@ -81,6 +81,9 @@ nonisolated struct AppDatabase: Sendable {
         migrator.registerMigration("v5_addDeviceInfo") { db in
             try db.alter(table: "device") { t in t.add(column: "info", .jsonText) }
         }
+        migrator.registerMigration("v6_addRoutineTemperature") { db in
+            try db.alter(table: "routine") { t in t.add(column: "temperature", .jsonText) }
+        }
         return migrator
     }
 }

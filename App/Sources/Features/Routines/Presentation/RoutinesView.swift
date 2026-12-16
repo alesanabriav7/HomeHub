@@ -56,7 +56,7 @@ struct RoutinesView: View {
                     ContentUnavailableView {
                         Label("No Routines", systemImage: "clock")
                     } description: {
-                        Text("Turn lights, plugs, and TVs on or off at set times.")
+                        Text("Turn lights, plugs, and TVs on or off at set times, or when a room gets too warm or cold.")
                     } actions: {
                         Button("New Routine") { editing = .new() }
                             .buttonStyle(.borderedProminent)
@@ -75,7 +75,7 @@ struct RoutinesView: View {
                 }
             }
             .sheet(item: $editing) { routine in
-                RoutineEditorView(routine: routine, devices: viewModel.devices, isNew: !viewModel.routines.contains { $0.id == routine.id }) { saved in
+                RoutineEditorView(routine: routine, devices: viewModel.devices, sensors: viewModel.sensors, isNew: !viewModel.routines.contains { $0.id == routine.id }) { saved in
                     Task { await viewModel.save(saved) }
                 } delete: { removed in
                     Task { await viewModel.delete(removed) }
@@ -105,7 +105,7 @@ private struct RoutineRow: View {
     var body: some View {
         Toggle(isOn: Binding(get: { routine.isEnabled }, set: setEnabled)) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(routine.timeText)
+                Text(routine.headline(deviceName: deviceName))
                     .font(.title2.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(routine.isEnabled ? .primary : .secondary)
@@ -131,6 +131,14 @@ private struct RoutineRow: View {
 
 extension Routine {
     var displayName: String { name.isEmpty ? String(localized: "Routine") : name }
+
+    /// The time, or for temperature routines the condition, e.g. "Office above 27.0 °C".
+    func headline(deviceName: (Device.ID) -> String?) -> String {
+        guard let trigger = temperature else { return timeText }
+        let degrees = trigger.celsius.formatted(.number.precision(.fractionLength(1))) + " °C"
+        let sensor = deviceName(trigger.sensorID) ?? String(localized: "Sensor")
+        return trigger.isAbove ? String(localized: "\(sensor) above \(degrees)") : String(localized: "\(sensor) below \(degrees)")
+    }
 
     var timeText: String {
         let date = Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: .now) ?? .now

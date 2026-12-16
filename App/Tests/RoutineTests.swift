@@ -36,6 +36,16 @@ struct RoutineScheduleTests {
         #expect(!routine.isValid)
     }
 
+    @Test func temperatureRoutinesHaveNoScheduledTimeAndPersist() async throws {
+        let repository = GRDBRoutineRepository(database: try AppDatabase.inMemory())
+        var routine = Routine.new(name: "Office Fan", actions: [RoutineAction(deviceID: "tapo:plug", turnOn: true)])
+        routine.temperature = TemperatureTrigger(sensorID: "hub:S1", isAbove: true, celsius: 27)
+        #expect(routine.nextFire(after: date(11, 0, 0), calendar: calendar) == nil)
+        #expect(routine.isValid)
+        try await repository.save(routine)
+        #expect(try await repository.all() == [routine])
+    }
+
     @Test func persistsAndReadsBack() async throws {
         let repository = GRDBRoutineRepository(database: try AppDatabase.inMemory())
         var routine = Routine.new(name: "Evening", hour: 19, weekdays: [2, 6], actions: [RoutineAction(deviceID: "hue:1", turnOn: true)])
@@ -115,6 +125,40 @@ struct RoutineRunnerTests {
         try await routines.save(sofaOn)
         await runner.runDue(since: at(18, 59), until: at(19, 0))
         #expect(try await routines.all().first?.lastRunFailures == 1)
+    }
+
+    private var fanOnAbove27: Routine {
+        let plug = Fixtures.devices.first { $0.name == "Sofa Lamp" }!
+        var routine = Routine.new(name: "Office Fan", actions: [RoutineAction(deviceID: plug.id, turnOn: true)])
+        routine.temperature = TemperatureTrigger(sensorID: "sensor", isAbove: true, celsius: 27)
+        return routine
+    }
+
+    @Test func temperatureRoutineRunsOncePerCrossing() async throws {
+        let (runner, routines, factory) = try await makeRunner(now: at(15, 0))
+        try await routines.save(fanOnAbove27)
+
+        #expect(await runner.evaluate(["sensor": 26]).isEmpty)
+        #expect(await runner.evaluate(["sensor": 28]).count == 1)
+        #expect(await runner.evaluate(["sensor": 29]).isEmpty)
+        #expect(await runner.evaluate(["sensor": 25]).isEmpty)
+        #expect(await runner.evaluate(["sensor": 27.5]).count == 1)
+        #expect(factory.sent.withLock { $0 } == [.init(command: .setPower(true), nativeID: "1"), .init(command: .setPower(true), nativeID: "1")])
+    }
+
+    @Test func temperatureAlreadyPastTheThresholdAtStartRuns() async throws {
+        let (runner, routines, _) = try await makeRunner(now: at(15, 0))
+        try await routines.save(fanOnAbove27)
+        #expect(await runner.evaluate(["sensor": 29]).count == 1)
+    }
+
+    @Test func temperatureRoutineWaitsForItsDays() async throws {
+        let (runner, routines, factory) = try await makeRunner(now: at(15, 0))
+        var routine = fanOnAbove27
+        routine.weekdays = [2] // Mondays; the 11th is a Friday.
+        try await routines.save(routine)
+        #expect(await runner.evaluate(["sensor": 29]).isEmpty)
+        #expect(factory.sent.withLock { $0 }.isEmpty)
     }
 
     @Test func disabledRoutinesDontRun() async throws {
