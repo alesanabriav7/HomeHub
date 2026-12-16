@@ -66,7 +66,7 @@ One tap sets Hue bulbs, Govee strips and Tapo plugs together: each device on or 
 For LG and Samsung TVs: power, volume, mute, inputs, apps and a clickpad, plus the TV's real model. It can wake an LG TV from deep sleep through Apple Home when you build from source.
 
 ### ⚡ Setup that finds everything
-One scan over Bonjour, Wi-Fi and Bluetooth finds your bridges, lights, plugs and TVs. Then it walks you through each pairing: press the Hue button, accept the prompt on your TV, done. Devices keep the names you give them, and their details show the real model, type (strip, bulb, floor lamp…) and address.
+One scan over Bonjour, Wi-Fi and Bluetooth finds your bridges, lights, plugs, hubs and TVs. Then it walks you through each pairing: press the Hue button, accept the prompt on your TV, done. Something missing? **Add Devices → How to Add** shows, for each kind of device, where and how to get it ready. Devices keep the names you give them, and their details show the real model, type (strip, bulb, floor lamp…) and address.
 
 ### 🎨 Made to feel at home on Apple platforms
 Translucent glass cards, 12 light and dark themes, alternate app icons and full dark mode. Native SwiftUI on **Mac, iPhone and iPad**.
@@ -84,9 +84,27 @@ Every brand is one small adapter behind a two-method protocol. Write it, registe
 | Philips Hue | Bulbs, strips and lamps through the Hue Bridge | Local bridge API (press the link button once) |
 | Govee | Wi-Fi lights and strips | LAN API (turn on *LAN Control* in the Govee app) |
 | Govee | Bluetooth lights | Bluetooth LE, no Wi-Fi needed |
-| TP-Link Tapo | Smart plugs and bulbs | Encrypted local protocol (your Tapo email and password, kept in the Keychain) |
+| TP-Link Tapo | Smart plugs, bulbs and hubs (H100) | Encrypted local protocol (KLAP). Devices HomeHub set up use its own local account; others use your TP-Link email and password. Both stay in the Keychain |
+| TP-Link Tapo | Temperature and humidity sensors (T310, T315) | Read through a Tapo hub; pair new ones from HomeHub |
 | LG | webOS TVs | Local webOS protocol (accept the prompt on the TV) |
 | Samsung | Tizen TVs and smart monitors | Local remote protocol (accept the prompt on the TV) |
+
+### Tapo without the Tapo app
+
+HomeHub can set up a new or factory-reset Tapo device by itself, with no TP-Link account or cloud:
+
+1. Plug the device in. Its light blinks orange and green when it's ready; if not, hold its reset button for 5 seconds.
+2. In HomeHub, open **Add Devices → How to Add → Tapo → Set Up a New Tapo Device**.
+3. Join the device's own `Tapo_…` Wi-Fi. iPhone and iPad join it for you; on a Mac, choose it in the Wi-Fi menu and HomeHub continues as soon as it's connected.
+4. Pick your home Wi-Fi from the networks the device can hear (Tapo uses 2.4 GHz) and enter its password.
+
+HomeHub sends the device your Wi-Fi and a local account it creates once and keeps in the Keychain, then finds the device on your network and adds it. When you add a Tapo device, HomeHub tries this local account first and only asks for an email and password when the device uses another account. Each Tapo device's details show which account it uses: **HomeHub (local)** or **TP-Link**.
+
+**Sensors.** With a Tapo hub added, tap **Add Sensor** on the hub (or in the Sensors section), then hold the sensor's button for about 5 seconds until its light blinks. Sensors show temperature and humidity on Home, in Siri and in the local API.
+
+> A device set up this way isn't linked to a TP-Link account, so the Tapo app can't see it. To move it to the Tapo app, reset it and set it up there. If the local account is lost, a reset is the only way back.
+>
+> On iPhone and iPad, joining the setup Wi-Fi automatically needs the Hotspot Configuration capability, which requires a paid Apple Developer team. Without it, join the `Tapo_…` network in Settings → Wi-Fi.
 
 ## Use the local API and AI agents (Mac)
 
@@ -107,7 +125,7 @@ Tools: `list_devices`, `control_device`, `list_scenes`, `run_scene`, `set_all_li
 
 | Request | Does |
 |---|---|
-| `GET /v1/devices` | Devices with their state (on, brightness 0–100, color, volume, input…) |
+| `GET /v1/devices` | Devices with their state (on, brightness 0–100, color, volume, input…; `temperature_c` and `humidity` for sensors) |
 | `GET /v1/devices/{name or id}` | One device |
 | `POST /v1/devices/{name or id}` | Change it: `{"on": true, "brightness": 40, "color": "warm white" or "#FF8800", "volume": 12, "input": "PS5", "app": "Netflix"}` |
 | `GET /v1/scenes` | Your scenes and the built-in ones |
@@ -168,6 +186,18 @@ xcodebuild test -workspace HomeHub.xcworkspace -scheme HomeHub \
 ```
 
 Tests that talk to real devices are off by default. Turn them on with `TEST_RUNNER_HOMEHUB_LAN_SCAN=1` and the host variables in `App/Tests/TVTests.swift`, for example `TEST_RUNNER_HOMEHUB_LG_HOST=192.168.1.50`.
+
+**Install on your own Mac, keeping your data across updates**
+
+macOS ties an app's data and Keychain items to its bundle ID and signing team. Put both in `.homehub.env` (not committed) and install every update with the script, so HomeHub never starts from an empty home:
+
+```sh
+printf 'TUIST_BUNDLE_ID=com.yourname.homehub\nTUIST_DEVELOPMENT_TEAM=ABCDE12345\n' > .homehub.env
+scripts/install-mac.sh 1.0.0
+# builds Release with that identity, refuses to install if it differs, replaces /Applications/HomeHub.app and opens it
+```
+
+The downloadable build below is a different app to macOS (ad-hoc signed, its own data); don't mix the two on one Mac.
 
 **Make a downloadable Mac build**
 
@@ -279,7 +309,7 @@ App/Sources/
   App/            composition root (AppEnvironment) and app entry
   Core/           database (GRDB), Keychain, logging, design system
   Features/       Devices, Connections (setup), Scenes, Routines, Settings
-  Providers/      one folder per brand: Hue, Govee, Tapo, TV (LG, Samsung)
+  Providers/      one folder per brand: Hue, Govee, Tapo (plugs, bulbs, hubs, sensors, setup), TV (LG, Samsung)
 App/Tests/        Swift Testing suites
 scripts/          release build
 ```
