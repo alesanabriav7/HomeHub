@@ -15,10 +15,20 @@
   <a href="#add-a-new-brand">Add a brand in 4 steps</a>
 </p>
 
+<p align="center"><b>iPhone</b></p>
+
 <p align="center">
   <img src="docs/images/home-layers.png" width="220" alt="Home screen, light">
   <img src="docs/images/home-layers-dark.png" width="220" alt="Home screen, dark">
   <img src="docs/images/scene-editor.png" width="220" alt="Scene editor">
+</p>
+
+<p align="center"><b>iPad</b></p>
+
+<p align="center">
+  <img src="docs/images/ipad-home.png" width="290" alt="HomeHub on iPad: Home with scenes, lights, plugs and TVs">
+  <img src="docs/images/ipad-device.png" width="290" alt="HomeHub on iPad: a lamp's brightness, colors and details">
+  <img src="docs/images/ipad-settings.png" width="290" alt="HomeHub on iPad: Settings with light and dark themes">
 </p>
 
 ## Why HomeHub
