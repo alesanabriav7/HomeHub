@@ -43,6 +43,12 @@ nonisolated struct HomeControl: Sendable {
         return device
     }
 
+    /// The device as it is right now: its connection is read again before answering.
+    func refreshed(matching idOrName: String) async throws -> Device {
+        await hub.refresh(connectionOf: try await device(matching: idOrName))
+        return try await device(matching: idOrName)
+    }
+
     func allScenes() async throws -> [SceneSummary] {
         let custom = try await customScenes().map {
             SceneSummary(id: $0.id, name: $0.name, symbol: $0.symbol, isBuiltIn: false)

@@ -58,6 +58,44 @@ struct TurnOffDeviceIntent: AppIntent {
     }
 }
 
+struct ToggleDeviceIntent: AppIntent {
+    static let title: LocalizedStringResource = "Toggle Device"
+    static let description = IntentDescription("Turns a device on if it's off, or off if it's on.")
+    static let supportedModes: IntentModes = .background
+
+    @Parameter(title: "Device") var device: DeviceEntity
+    @Dependency var control: HomeControl
+
+    init() {}
+    init(device: DeviceEntity) { self.device = device }
+
+    static var parameterSummary: some ParameterSummary { Summary("Toggle \(\.$device)") }
+
+    func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetIntent {
+        let turnOn = try await !control.device(matching: device.id).state.isOn
+        return try await control.apply([.setPower(turnOn)], toDeviceID: device.id, describedAs: turnOn ? "\(device.name) is on." : "\(device.name) is off.")
+    }
+}
+
+struct GetDeviceStatusIntent: AppIntent {
+    static let title: LocalizedStringResource = "Get Device Status"
+    static let description = IntentDescription("Reads a device now: whether it's on, its brightness, or a sensor's temperature and humidity. Use the result in later actions, such as If Temperature is greater than 27.")
+    static let supportedModes: IntentModes = .background
+
+    @Parameter(title: "Device") var device: DeviceEntity
+    @Dependency var control: HomeControl
+
+    init() {}
+    init(device: DeviceEntity) { self.device = device }
+
+    static var parameterSummary: some ParameterSummary { Summary("Get the status of \(\.$device)") }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<DeviceEntity> & ProvidesDialog & ShowsSnippetIntent {
+        let current = try await DeviceEntity(control.refreshed(matching: device.id))
+        return .result(value: current, dialog: "\(current.name): \(current.status)", snippetIntent: DeviceSnippetIntent(device: current))
+    }
+}
+
 struct SetBrightnessIntent: AppIntent {
     static let title: LocalizedStringResource = "Set Brightness"
     static let supportedModes: IntentModes = .background
@@ -179,7 +217,7 @@ struct DeviceSnippetView: View {
         HStack(spacing: 14) {
             Image(systemName: device.symbol)
                 .font(.title2)
-                .foregroundStyle(device.isOn ? AnyShapeStyle(.yellow) : AnyShapeStyle(.secondary))
+                .foregroundStyle(device.kind == .sensor ? AnyShapeStyle(.orange) : device.isOn ? AnyShapeStyle(.yellow) : AnyShapeStyle(.secondary))
                 .frame(width: 44, height: 44)
                 .background(.fill.tertiary, in: .circle)
             VStack(alignment: .leading, spacing: 2) {
@@ -187,7 +225,7 @@ struct DeviceSnippetView: View {
                 Text(device.status).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            if device.brightness != nil, device.isOn {
+            if device.hasPower, device.brightness != nil, device.isOn {
                 Button(intent: AdjustDeviceIntent(device: device, adjustment: .dimmer)) {
                     Image(systemName: "sun.min")
                 }
@@ -197,11 +235,13 @@ struct DeviceSnippetView: View {
                 }
                 .accessibilityLabel("Brighter")
             }
-            Button(intent: AdjustDeviceIntent(device: device, adjustment: .toggle)) {
-                Image(systemName: "power")
+            if device.hasPower {
+                Button(intent: AdjustDeviceIntent(device: device, adjustment: .toggle)) {
+                    Image(systemName: "power")
+                }
+                .tint(device.isOn ? .orange : .gray)
+                .accessibilityLabel(device.isOn ? "Turn Off" : "Turn On")
             }
-            .tint(device.isOn ? .orange : .gray)
-            .accessibilityLabel(device.isOn ? "Turn Off" : "Turn On")
         }
         .buttonStyle(.bordered)
         .buttonBorderShape(.circle)
@@ -243,6 +283,22 @@ nonisolated struct HomeHubShortcuts: AppShortcutsProvider {
             phrases: ["Turn off \(\.$device) in \(.applicationName)", "Switch off \(\.$device) in \(.applicationName)"],
             shortTitle: "Turn Off",
             systemImageName: "power.dotted"
+        )
+        AppShortcut(
+            intent: ToggleDeviceIntent(),
+            phrases: ["Toggle \(\.$device) in \(.applicationName)", "Switch \(\.$device) in \(.applicationName)"],
+            shortTitle: "Toggle",
+            systemImageName: "power.circle"
+        )
+        AppShortcut(
+            intent: GetDeviceStatusIntent(),
+            phrases: [
+                "How is \(\.$device) in \(.applicationName)",
+                "Check \(\.$device) in \(.applicationName)",
+                "What's the temperature of \(\.$device) in \(.applicationName)",
+            ],
+            shortTitle: "Status",
+            systemImageName: "gauge.with.dots.needle.50percent"
         )
         AppShortcut(
             intent: SetAllLightsIntent(),

@@ -13,7 +13,9 @@ nonisolated struct DeviceEntity: IndexedEntity {
     let kind: DeviceKind
     let isOn: Bool
     let isReachable: Bool
+    let hasPower: Bool
     let brightness: Double?
+    let climate: ClimateReading?
 
     init(_ device: Device) {
         id = device.id
@@ -21,8 +23,20 @@ nonisolated struct DeviceEntity: IndexedEntity {
         kind = device.kind
         isOn = device.state.isOn
         isReachable = device.canControl
+        hasPower = device.capabilities.contains(.power)
         brightness = device.capabilities.contains(.brightness) ? device.state.brightness : nil
+        climate = device.state.climate
     }
+
+    // What Shortcuts can read, compare and pass on, e.g. "If Temperature is greater than 27".
+    @ComputedProperty(title: "Name") var deviceName: String { name }
+    @ComputedProperty(title: "Is On") var poweredOn: Bool { isOn }
+    @ComputedProperty(title: "Is Reachable") var reachable: Bool { isReachable }
+    @ComputedProperty(title: "Brightness") var brightnessPercent: Int? { brightness.map { Int(($0 * 100).rounded()) } }
+    @ComputedProperty(title: "Temperature") var temperature: Measurement<UnitTemperature>? {
+        climate?.celsius.map { Measurement(value: $0, unit: .celsius) }
+    }
+    @ComputedProperty(title: "Humidity") var humidityPercent: Int? { climate?.humidity }
 
     var symbol: String {
         switch kind {
@@ -35,6 +49,7 @@ nonisolated struct DeviceEntity: IndexedEntity {
 
     var status: LocalizedStringResource {
         guard isReachable else { return "Not responding" }
+        if let climate, !hasPower { return "\(climate.formatted)" }
         guard isOn else { return "Off" }
         if let brightness { return "On, \(Int((brightness * 100).rounded()))%" }
         return "On"

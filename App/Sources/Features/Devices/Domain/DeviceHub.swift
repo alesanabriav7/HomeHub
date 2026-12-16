@@ -52,6 +52,12 @@ actor DeviceHub {
         }
     }
 
+    /// Re-reads the connection a device belongs to, so its state (or a sensor's reading) is current.
+    func refresh(connectionOf device: Device) async {
+        guard let connection = try? await connections.connection(id: device.connectionID) else { return }
+        await refresh(connection)
+    }
+
     func send(_ command: DeviceCommand, to device: Device) async throws {
         guard device.capabilities.contains(command.requiredCapability) else {
             throw DeviceHubError.unsupported(command.requiredCapability)
