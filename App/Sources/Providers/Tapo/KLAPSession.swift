@@ -77,17 +77,22 @@ nonisolated struct KLAPCipher: Sendable {
 /// Reverse-engineered (see python-kasa); firmware updates can change it.
 actor KLAPSession {
     private let host: String
-    private let authHash: Data
+    /// Accounts tried in order; the device's handshake reply says which one it holds.
+    private let authHashes: [Data]
     private let session: URLSession
     private var cipher: KLAPCipher?
     private var cookie: String?
 
     init(host: String, email: String, password: String) {
+        self.init(host: host, accounts: [TapoAccount(email: email, password: password)])
+    }
+
+    init(host: String, accounts: [TapoAccount], timeout: TimeInterval = 5) {
         self.host = host
-        self.authHash = KLAPCipher.authHash(email: email, password: password)
+        self.authHashes = accounts.map { KLAPCipher.authHash(email: $0.email, password: $0.password) }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
-        configuration.timeoutIntervalForRequest = 5
+        configuration.timeoutIntervalForRequest = timeout
         self.session = URLSession(configuration: configuration)
     }
 
@@ -120,8 +125,8 @@ actor KLAPSession {
         }
         let remoteSeed = first.prefix(16)
         let serverHash = first.suffix(32)
-        guard Data(SHA256.hash(data: localSeed + remoteSeed + authHash)) == serverHash else {
-            Log.tapo.error("Handshake at \(self.host, privacy: .public) rejected: the TP-Link email or password doesn't match this plug")
+        guard let authHash = authHashes.first(where: { Data(SHA256.hash(data: localSeed + remoteSeed + $0)) == serverHash }) else {
+            Log.tapo.error("Handshake at \(self.host, privacy: .public) rejected: the TP-Link email or password doesn't match this device")
             throw KLAPError.handshakeRejected
         }
         _ = try await post("/app/handshake2", body: Data(SHA256.hash(data: remoteSeed + localSeed + authHash)))

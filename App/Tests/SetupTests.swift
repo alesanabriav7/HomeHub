@@ -51,8 +51,9 @@ struct SetupTests {
         hub = DeviceHub(connections: connections, devices: GRDBDeviceRepository(database: database), factory: ScriptedFactory())
     }
 
-    func model(found: [DiscoveredDevice], pairing: ScriptedPairing = ScriptedPairing(), buttonWindow: Duration = .seconds(60)) -> SetupViewModel {
-        let setup = ConnectionSetup(connections: connections, secrets: secrets, hub: hub, pairing: pairing)
+    func model(found: [DiscoveredDevice], pairing: ScriptedPairing = ScriptedPairing(), buttonWindow: Duration = .seconds(60), tapoHasLocalAccount: Bool = false) -> SetupViewModel {
+        var setup = ConnectionSetup(connections: connections, secrets: secrets, hub: hub, pairing: pairing)
+        setup.tapoAccepts = { account, _ in account.email == "homehub@local" && tapoHasLocalAccount }
         return SetupViewModel(setup: setup, scanner: ListScanner(devices: found), buttonWindow: buttonWindow, pollInterval: .zero)
     }
 
@@ -137,6 +138,17 @@ struct SetupTests {
         #expect(setup.stage == .finished)
         let tapo = try #require(try await connections.all().first)
         #expect(try secrets.secret(for: tapo.id) == .tapoAccount(email: "me@example.com", password: "secret"))
+    }
+
+    @Test func tapoSetUpByHomeHubConnectsWithoutAskingForAnAccount() async throws {
+        let setup = model(found: [Self.tapo], tapoHasLocalAccount: true)
+        await setup.search()
+
+        await setup.startPairing()
+
+        #expect(setup.stage == .finished)
+        let tapo = try #require(try await connections.all().first)
+        #expect(try secrets.secret(for: tapo.id) == .tapoAccount(email: "homehub@local", password: try TapoAccount.local(in: secrets).password))
     }
 
     @Test func unselectedDevicesAreLeftOut() async throws {

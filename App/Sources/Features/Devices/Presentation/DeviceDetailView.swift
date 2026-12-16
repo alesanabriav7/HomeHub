@@ -3,11 +3,12 @@ import SwiftUI
 struct DeviceDetailView: View {
     let device: Device?
     var connection: Connection?
+    var account: String?
     let send: (DeviceCommand, Device) async -> Void
 
     var body: some View {
         if let device {
-            let facts = DeviceFacts(device: device, connection: connection)
+            let facts = DeviceFacts(device: device, connection: connection, account: account)
             if device.kind == .tv {
                 TVControls(device: device, facts: facts, send: send)
             } else {
@@ -60,15 +61,17 @@ private struct DeviceControls: View {
                     }
                 }
 
-                Button {
-                    Task { await send(.setPower(!device.state.isOn), device) }
-                } label: {
-                    Label(device.state.isOn ? "Turn Off" : "Turn On", systemImage: "power")
-                        .frame(minWidth: 160)
+                if device.capabilities.contains(.power) {
+                    Button {
+                        Task { await send(.setPower(!device.state.isOn), device) }
+                    } label: {
+                        Label(device.state.isOn ? "Turn Off" : "Turn On", systemImage: "power")
+                            .frame(minWidth: 160)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .sensoryFeedback(.impact(weight: .light), trigger: device.state.isOn)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .sensoryFeedback(.impact(weight: .light), trigger: device.state.isOn)
 
                 if device.capabilities.contains(.color) {
                     VStack(alignment: .leading, spacing: 12) {
@@ -140,6 +143,7 @@ private struct DeviceControls: View {
 
     private var statusText: String {
         guard device.state.isReachable else { return String(localized: "No Response") }
+        if let climate = device.state.climate { return climate.formatted }
         guard device.state.isOn else { return String(localized: "Off") }
         guard device.capabilities.contains(.brightness) else { return String(localized: "On") }
         return brightness.formatted(.percent.precision(.fractionLength(0)))

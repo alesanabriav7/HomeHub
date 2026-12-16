@@ -106,7 +106,7 @@ struct AddConnectionView: View {
                         SecureField("Password", text: $viewModel.password)
                             .textContentType(.password)
                     } footer: {
-                        Text("Used only to talk to the device on your network. Stored in the Keychain on this iPhone.")
+                        Text("Leave blank for devices set up with HomeHub. Otherwise, the TP-Link account from the Tapo app; it's used only on your network and stored in the Keychain.")
                     }
                 }
             }

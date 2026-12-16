@@ -39,6 +39,8 @@ let project = Project(
             resources: ["App/Resources/Assets.xcassets", "App/Resources/AppIcon.icon", "App/Resources/AppIcon-Bright.icon", "App/Resources/AppIcon-Twilight.icon"],
             entitlements: .dictionary([
                 "com.apple.developer.homekit": true,
+                // iPhone and iPad join a new Tapo device's setup Wi-Fi for the person. Not on Mac (see HomeHub-Mac.entitlements).
+                "com.apple.developer.networking.HotspotConfiguration": true,
                 // Mac: sandboxed, talks to devices on the LAN (Govee replies arrive on a listening UDP port) and over Bluetooth.
                 "com.apple.security.app-sandbox": true,
                 "com.apple.security.network.client": true,
@@ -49,7 +51,7 @@ let project = Project(
                 .external(name: "GRDB"),
             ],
             // HomeKit, Bluetooth and the sandbox need a real development certificate on Mac, not ad-hoc signing.
-            settings: .settings(base: ["CODE_SIGN_IDENTITY[sdk=macosx*]": "Apple Development", "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES": "AppIcon-Bright AppIcon-Twilight", "ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS": "YES"])
+            settings: .settings(base: ["CODE_SIGN_IDENTITY[sdk=macosx*]": "Apple Development", "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "App/Resources/HomeHub-Mac.entitlements", "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES": "AppIcon-Bright AppIcon-Twilight", "ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS": "YES"])
         ),
         .target(
             name: "HomeHubTests",

@@ -116,6 +116,10 @@ nonisolated enum DeviceJSON {
             object["brightness"] = Int((brightness * 100).rounded())
         }
         if device.capabilities.contains(.color), let color = device.state.color { object["color"] = hex(color) }
+        if let climate = device.state.climate {
+            if let celsius = climate.celsius { object["temperature_c"] = (celsius * 10).rounded() / 10 }
+            if let humidity = climate.humidity { object["humidity"] = humidity }
+        }
         if let media = device.state.media {
             if let volume = media.volume { object["volume"] = volume }
             if let muted = media.isMuted { object["muted"] = muted }

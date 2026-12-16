@@ -1,13 +1,20 @@
 import Foundation
 
-/// One Tapo plug or bulb, controlled locally with the TP-Link account credentials.
+/// One Tapo plug or bulb, or a Tapo hub and its climate sensors, controlled locally with the TP-Link account credentials.
 nonisolated struct TapoProvider: DeviceProvider {
     let connection: Connection
     let session: KLAPSession
 
     func fetchDevices() async throws -> [Device] {
         let info = try await TapoMessage.deviceInfo(from: session.call(TapoMessage.request("get_device_info")))
-        return [info.device(connectionID: connection.id, fallbackName: connection.name)]
+        guard info.isHub else { return [info.device(connectionID: connection.id, fallbackName: connection.name)] }
+        var children: [TapoMessage.ChildInfo] = []
+        while true {
+            let page = try await TapoMessage.childPage(from: session.call(TapoMessage.request("get_child_device_list", params: ["start_index": children.count])))
+            children += page.child_device_list
+            guard !page.child_device_list.isEmpty, children.count < page.sum ?? 0 else { break }
+        }
+        return children.compactMap { $0.sensor(connectionID: connection.id) }
     }
 
     func send(_ command: DeviceCommand, to device: Device) async throws {
@@ -26,25 +33,26 @@ nonisolated enum TapoMessage {
         let nickname: String?
         let type: String?
         let model: String?
-        let device_on: Bool
+        let device_on: Bool?
         let brightness: Int?
         let hue: Int?
         let saturation: Int?
+
+        var isHub: Bool { type?.contains("HUB") == true }
 
         func device(connectionID: Connection.ID, fallbackName: String) -> Device {
             let isBulb = type?.contains("BULB") == true
             var capabilities: Set<Capability> = [.power]
             if brightness != nil { capabilities.insert(.brightness) }
             if hue != nil && saturation != nil { capabilities.insert(.color) }
-            let decodedName = nickname.flatMap { Data(base64Encoded: $0) }.map { String(decoding: $0, as: UTF8.self) }
             return Device(
                 connectionID: connectionID,
                 nativeID: device_id,
-                name: decodedName.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackName,
+                name: TapoMessage.name(nickname) ?? fallbackName,
                 kind: isBulb ? .light : .plug,
                 capabilities: capabilities,
                 state: DeviceState(
-                    isOn: device_on,
+                    isOn: device_on ?? false,
                     brightness: brightness.map { Double($0) / 100 },
                     color: hue.flatMap { hue in
                         saturation.map { HSB.rgb(hue: Double(hue) / 360, saturation: Double($0) / 100) }
@@ -53,6 +61,47 @@ nonisolated enum TapoMessage {
                 info: HomeHub.DeviceInfo(model: model)
             )
         }
+    }
+
+    /// A device paired to a Tapo hub. Only climate sensors (T310, T315) become devices; buttons and contact sensors are skipped.
+    struct ChildInfo: Decodable {
+        let device_id: String
+        let nickname: String?
+        let model: String?
+        let status: String?
+        let current_temp: Double?
+        let current_humidity: Int?
+        let temp_unit: String?
+
+        func sensor(connectionID: Connection.ID) -> Device? {
+            guard let current_temp else { return nil }
+            let celsius = temp_unit == "fahrenheit" ? (current_temp - 32) * 5 / 9 : current_temp
+            let isOnline = status != "offline"
+            var capabilities: Set<Capability> = [.temperature]
+            if current_humidity != nil { capabilities.insert(.humidity) }
+            return Device(
+                connectionID: connectionID,
+                nativeID: device_id,
+                name: TapoMessage.name(nickname) ?? model ?? "Tapo Sensor",
+                kind: .sensor,
+                capabilities: capabilities,
+                state: DeviceState(
+                    isOn: isOnline,
+                    isReachable: isOnline,
+                    climate: ClimateReading(celsius: celsius, humidity: current_humidity)
+                ),
+                info: HomeHub.DeviceInfo(model: model)
+            )
+        }
+    }
+
+    struct ChildPage: Decodable {
+        let child_device_list: [ChildInfo]
+        let sum: Int?
+    }
+
+    static func name(_ nickname: String?) -> String? {
+        nickname.flatMap { Data(base64Encoded: $0) }.map { String(decoding: $0, as: UTF8.self) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     static func request(_ method: String, params: [String: Any]? = nil) -> Data {
@@ -77,6 +126,13 @@ nonisolated enum TapoMessage {
 
     static func deviceInfo(from data: Data) throws -> DeviceInfo {
         struct Reply: Decodable { let error_code: Int; let result: DeviceInfo? }
+        let reply = try JSONDecoder().decode(Reply.self, from: data)
+        guard reply.error_code == 0, let result = reply.result else { throw TapoError.deviceError(code: reply.error_code) }
+        return result
+    }
+
+    static func childPage(from data: Data) throws -> ChildPage {
+        struct Reply: Decodable { let error_code: Int; let result: ChildPage? }
         let reply = try JSONDecoder().decode(Reply.self, from: data)
         guard reply.error_code == 0, let result = reply.result else { throw TapoError.deviceError(code: reply.error_code) }
         return result

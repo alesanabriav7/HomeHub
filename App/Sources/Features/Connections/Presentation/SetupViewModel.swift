@@ -78,10 +78,6 @@ final class SetupViewModel {
             return
         }
         stage = .pairing
-        if device.kind == .tapo, email.isEmpty || password.isEmpty {
-            status = .needsAccount
-            return
-        }
         status = .waiting
         let deadline = ContinuousClock.now + buttonWindow
         while !Task.isCancelled {
@@ -90,6 +86,9 @@ final class SetupViewModel {
                 outcomes[device.id] = .added
                 Log.setup.info("Setup: added \(device.kind.rawValue, privacy: .public) '\(device.name, privacy: .public)'")
                 await advance()
+                return
+            } catch ConnectionError.missingCredentials {
+                status = .needsAccount
                 return
             } catch HuePairingError.linkButtonNotPressed where ContinuousClock.now < deadline {
                 try? await Task.sleep(for: pollInterval)

@@ -29,6 +29,7 @@ nonisolated struct DeviceEntity: IndexedEntity {
         case .light: isOn ? "lightbulb.fill" : "lightbulb"
         case .plug: "powerplug.fill"
         case .tv: "tv.fill"
+        case .sensor: "thermometer.medium"
         }
     }
 

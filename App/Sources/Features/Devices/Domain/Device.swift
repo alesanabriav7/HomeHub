@@ -4,6 +4,7 @@ nonisolated enum DeviceKind: String, Codable, Sendable, CaseIterable {
     case light
     case plug
     case tv
+    case sensor
 }
 
 nonisolated enum Capability: String, Codable, Hashable, Sendable {
@@ -15,6 +16,8 @@ nonisolated enum Capability: String, Codable, Hashable, Sendable {
     case inputs
     case apps
     case remote
+    case temperature
+    case humidity
 }
 
 nonisolated struct MediaSource: Codable, Hashable, Identifiable, Sendable {
@@ -38,6 +41,26 @@ nonisolated enum RemoteKey: String, Codable, CaseIterable, Sendable {
     case up, down, left, right, select, back, home, play, pause
 }
 
+/// What a climate sensor last reported.
+nonisolated struct ClimateReading: Codable, Hashable, Sendable {
+    var celsius: Double?
+    /// 0...100
+    var humidity: Int?
+}
+
+extension ClimateReading {
+    /// "29.0 °C · 60%", in the user's temperature unit.
+    nonisolated var formatted: String {
+        var parts: [String] = []
+        if let celsius {
+            parts.append(Measurement(value: celsius, unit: UnitTemperature.celsius)
+                .formatted(.measurement(width: .abbreviated, usage: .weather, numberFormatStyle: .number.precision(.fractionLength(1)))))
+        }
+        if let humidity { parts.append((Double(humidity) / 100).formatted(.percent.precision(.fractionLength(0)))) }
+        return parts.joined(separator: " · ")
+    }
+}
+
 /// Components in 0...1.
 nonisolated struct RGBColor: Codable, Hashable, Sendable {
     var red: Double
@@ -52,6 +75,7 @@ nonisolated struct DeviceState: Codable, Hashable, Sendable {
     var color: RGBColor?
     var isReachable: Bool = true
     var media: MediaState?
+    var climate: ClimateReading?
 }
 
 /// Provider-neutral device. The UI only ever sees this model; adapters translate to and from it.
@@ -152,7 +176,7 @@ nonisolated struct DeviceInfo: Codable, Hashable, Sendable {
 
 /// What kind of thing a device physically is, for display.
 nonisolated enum ProductType: Sendable {
-    case strip, bulb, floorLamp, lamp, ceiling, spot, light, plug, tv
+    case strip, bulb, floorLamp, lamp, ceiling, spot, light, plug, tv, sensor
 }
 
 extension Device {
@@ -160,6 +184,7 @@ extension Device {
         switch kind {
         case .plug: return .plug
         case .tv: return .tv
+        case .sensor: return .sensor
         case .light: break
         }
         if let archetype = info.archetype?.lowercased() {

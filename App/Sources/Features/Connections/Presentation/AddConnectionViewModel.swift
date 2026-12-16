@@ -49,8 +49,7 @@ final class AddConnectionViewModel {
     }
 
     var canSave: Bool {
-        guard !host.trimmingCharacters(in: .whitespaces).isEmpty, !isSaving else { return false }
-        return kind != .tapo || (!email.isEmpty && !password.isEmpty)
+        !host.trimmingCharacters(in: .whitespaces).isEmpty && !isSaving
     }
 
     private(set) var hasScanned = false
@@ -81,6 +80,8 @@ final class AddConnectionViewModel {
             errorMessage = String(localized: "Press the round link button on the Hue bridge, then tap Pair again within 30 seconds.")
         } catch TVError.rejected, TVError.pairingTimedOut, LocalWebSocketError.timedOut {
             errorMessage = String(localized: "The TV didn't allow HomeHub. Turn the TV on, tap \(kind == .hue ? "Pair" : "Add") again, and choose Allow on the TV screen.")
+        } catch ConnectionError.missingCredentials {
+            errorMessage = String(localized: "This device wasn't set up with HomeHub. Enter the TP-Link account it uses.")
         } catch ConnectionError.missingHost {
             errorMessage = String(localized: "Enter the device's IP address.")
         } catch {

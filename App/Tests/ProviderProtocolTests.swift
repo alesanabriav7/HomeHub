@@ -77,6 +77,53 @@ struct TapoTests {
         #expect(device.state.isOn)
     }
 
+    @Test func hubChildrenBecomeClimateSensors() throws {
+        let hub = #"{"error_code":0,"result":{"device_id":"H1","type":"SMART.TAPOHUB","model":"H100"}}"#
+        #expect(try TapoMessage.deviceInfo(from: Data(hub.utf8)).isHub)
+
+        let office = Data("Office".utf8).base64EncodedString()
+        let reply = #"""
+        {"error_code":0,"result":{"start_index":0,"sum":3,"child_device_list":[
+          {"device_id":"S1","nickname":"\#(office)","model":"T310","status":"online","current_temp":29.0,"current_humidity":61,"temp_unit":"celsius"},
+          {"device_id":"S2","model":"T315","status":"offline","current_temp":77.0,"temp_unit":"fahrenheit"},
+          {"device_id":"B1","model":"S200B","status":"online"}
+        ]}}
+        """#
+        let page = try TapoMessage.childPage(from: Data(reply.utf8))
+        let sensors = page.child_device_list.compactMap { $0.sensor(connectionID: "c") }
+
+        #expect(page.sum == 3)
+        #expect(sensors.count == 2)
+        #expect(sensors[0].name == "Office")
+        #expect(sensors[0].kind == .sensor)
+        #expect(sensors[0].capabilities == [.temperature, .humidity])
+        #expect(sensors[0].state.climate == ClimateReading(celsius: 29.0, humidity: 61))
+        #expect(sensors[1].state.climate?.celsius == 25.0)
+        #expect(!sensors[1].state.isReachable)
+    }
+
+    @Test func setupJoinCarriesWiFiAndLocalAccount() throws {
+        let account = TapoAccount(email: "homehub@local", password: "pw")
+        let network = TapoWiFiNetwork(ssid: "Casa_2.4", keyType: "wpa2_psk", signalLevel: 3)
+        let params = TapoOnboarding.joinParams(network: network, password: "secret123", account: account, time: ["timestamp": 1])
+        let wireless = try #require(params["wireless"] as? [String: String])
+        let owner = try #require(params["account"] as? [String: String])
+
+        #expect(wireless["ssid"] == Data("Casa_2.4".utf8).base64EncodedString())
+        #expect(wireless["password"] == Data("secret123".utf8).base64EncodedString())
+        #expect(wireless["key_type"] == "wpa2_psk")
+        #expect(owner["username"] == Data("homehub@local".utf8).base64EncodedString())
+        #expect((params["time"] as? [String: Int])?["timestamp"] == 1)
+    }
+
+    @Test func localAccountIsCreatedOnceAndReused() throws {
+        let secrets = InMemorySecretStore()
+        let first = try TapoAccount.local(in: secrets)
+        #expect(first.email == "homehub@local")
+        #expect(first.password.count == 24)
+        #expect(try TapoAccount.local(in: secrets) == first)
+    }
+
     @Test func colorConversionRoundTrips() {
         let red = HSB(RGBColor(red: 1, green: 0, blue: 0))
         #expect(red.hue == 0 && red.saturation == 1)

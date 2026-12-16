@@ -11,7 +11,7 @@ struct DeviceFacts {
 
     let facts: [Fact]
 
-    init(device: Device, connection: Connection?) {
+    init(device: Device, connection: Connection?, account: String? = nil) {
         var facts: [Fact] = []
         if let reported = device.reportedName {
             facts.append(Fact(label: "Name on Device", value: reported))
@@ -24,6 +24,9 @@ struct DeviceFacts {
             facts.append(Fact(label: "Brand", value: connection.kind.displayName))
             if connection.kind == .hue {
                 facts.append(Fact(label: "Bridge", value: connection.name))
+            }
+            if let account {
+                facts.append(Fact(label: "Account", value: account))
             }
             facts.append(Fact(
                 label: connection.kind == .goveeBluetooth ? "Bluetooth ID" : "IP Address",
@@ -82,6 +85,7 @@ extension ProductType {
         case .light: "Light"
         case .plug: "Smart Plug"
         case .tv: "TV"
+        case .sensor: "Temperature Sensor"
         }
     }
 }

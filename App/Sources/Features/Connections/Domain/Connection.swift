@@ -59,6 +59,14 @@ nonisolated enum ConnectionSecret: Codable, Hashable, Sendable {
     case accessToken(String)
 }
 
+extension ConnectionSecret {
+    /// Which account a Tapo device is linked to: HomeHub's local one, or a TP-Link account from the Tapo app.
+    nonisolated var tapoAccountDescription: String? {
+        guard case .tapoAccount(let email, _) = self else { return nil }
+        return email == TapoAccount.localEmail ? String(localized: "HomeHub (local)") : String(localized: "TP-Link · \(email)")
+    }
+}
+
 nonisolated enum ConnectionError: Error, Equatable {
     case missingHost
     case missingCredentials

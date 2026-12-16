@@ -4,9 +4,12 @@ struct SetupView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var viewModel: SetupViewModel
     @State private var work: Task<Void, Never>?
+    @State private var tapoHubs: [Connection] = []
+    private let environment: AppEnvironment
     let onAddManually: () -> Void
 
     init(environment: AppEnvironment, onAddManually: @escaping () -> Void) {
+        self.environment = environment
         let setup = ConnectionSetup(connections: environment.connections, secrets: environment.secrets, hub: environment.hub, pairing: environment.pairing)
         _viewModel = State(initialValue: SetupViewModel(setup: setup, scanner: environment.scanner))
         self.onAddManually = onAddManually
@@ -40,6 +43,7 @@ struct SetupView: View {
         }
         .interactiveDismissDisabled(viewModel.stage == .pairing)
         .onAppear { run { await viewModel.search() } }
+        .task { tapoHubs = await TapoSensorPairingViewModel.hubs(connections: environment.connections, secrets: environment.secrets) }
         .onDisappear { work?.cancel() }
     }
 
@@ -52,7 +56,7 @@ struct SetupView: View {
 
     private var searching: some View {
         StepLayout(symbol: "wifi", title: "Looking for Devices") {
-            Text("HomeHub is searching your Wi-Fi and Bluetooth for Hue bridges, Govee lights, Tapo plugs, and LG and Samsung TVs. If you're asked about devices on your local network or Bluetooth, choose Allow.")
+            Text("HomeHub is searching your Wi-Fi and Bluetooth for Hue bridges, Govee lights, Tapo plugs and hubs, and LG and Samsung TVs. If you're asked about devices on your local network or Bluetooth, choose Allow.")
         } status: {
             ProgressView()
         }
@@ -60,18 +64,17 @@ struct SetupView: View {
 
     @ViewBuilder
     private var choosing: some View {
-        if viewModel.found.isEmpty {
-            ContentUnavailableView {
-                Label("No New Devices Found", systemImage: "wifi.exclamationmark")
-            } description: {
-                Text("Make sure your devices are on and connected to the same Wi-Fi as this iPhone. TVs must be turned on, and Govee lights need LAN Control turned on in the Govee app.")
-            } actions: {
-                Button("Search Again") { run { await viewModel.search() } }
-                    .buttonStyle(.borderedProminent)
-                Button("Add Manually", action: onAddManually)
-            }
-        } else {
-            List {
+        List {
+            if viewModel.found.isEmpty {
+                Section {
+                    ContentUnavailableView {
+                        Label("No New Devices Found", systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text("Pick a type below to see how to get it ready, then search again.")
+                    }
+                    .listRowBackground(Color.clear)
+                }
+            } else {
                 Section {
                     ForEach(viewModel.found) { device in
                         Button { viewModel.toggle(device) } label: {
@@ -101,12 +104,42 @@ struct SetupView: View {
                 } footer: {
                     Text("Choose what to add. HomeHub guides you through each one.")
                 }
-                Section {
-                    Button("Search Again") { run { await viewModel.search() } }
-                    Button("Add Manually", action: onAddManually)
-                }
             }
-            .safeAreaInset(edge: .bottom) {
+            Section {
+                ForEach(AddGuide.allCases) { guide in
+                    NavigationLink {
+                        AddGuideView(
+                            guide: guide,
+                            environment: environment,
+                            hubs: tapoHubs,
+                            searchAgain: { run { await viewModel.search() } },
+                            addManually: onAddManually
+                        )
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading) {
+                                Text(guide.title)
+                                Text(guide.summary)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: guide.symbol)
+                        }
+                    }
+                }
+            } header: {
+                Text("How to Add")
+            } footer: {
+                Text("Missing something? Choose its type to see where and how to add it.")
+            }
+            Section {
+                Button("Search Again") { run { await viewModel.search() } }
+                Button("Add Manually", action: onAddManually)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if !viewModel.found.isEmpty {
                 PrimaryButton(title: "Continue") { run { await viewModel.startPairing() } }
                     .disabled(viewModel.selection.isEmpty)
             }
@@ -115,7 +148,9 @@ struct SetupView: View {
 
     @ViewBuilder
     private var pairing: some View {
-        if let device = viewModel.current {
+        if let device = viewModel.current, viewModel.status == .needsAccount {
+            accountForm(device)
+        } else if let device = viewModel.current {
             let guide = PairingGuide(kind: device.kind)
             @Bindable var viewModel = viewModel
             StepLayout(
@@ -132,16 +167,7 @@ struct SetupView: View {
                         Text(guide.waiting).foregroundStyle(.secondary)
                     }
                 case .needsAccount:
-                    VStack(spacing: 12) {
-                        TextField("TP-Link Email", text: $viewModel.email)
-                            .keyboardType(.emailAddress)
-                            .textContentType(.username)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("Password", text: $viewModel.password)
-                            .textContentType(.password)
-                    }
-                    .textFieldStyle(.roundedBorder)
+                    EmptyView()
                 case .failed(let message):
                     Label(message, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
@@ -153,8 +179,7 @@ struct SetupView: View {
                     case .waiting:
                         EmptyView()
                     case .needsAccount:
-                        PrimaryButton(title: "Connect") { run { await viewModel.pairCurrent() } }
-                            .disabled(viewModel.email.isEmpty || viewModel.password.isEmpty)
+                        EmptyView()
                     case .failed:
                         PrimaryButton(title: "Try Again") { run { await viewModel.pairCurrent() } }
                     }
@@ -164,6 +189,56 @@ struct SetupView: View {
                         .padding(.vertical, 8)
                 }
             }
+        }
+    }
+
+    /// A short native form, so the fields and buttons never overlap in a small Mac sheet.
+    private func accountForm(_ device: DiscoveredDevice) -> some View {
+        @Bindable var viewModel = viewModel
+        let canConnect = !viewModel.email.isEmpty && !viewModel.password.isEmpty
+        return Form {
+            Section {
+                VStack(spacing: 6) {
+                    Image(systemName: device.kind.systemImage)
+                        .font(.largeTitle)
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                    Text("Sign In to \(device.name)")
+                        .font(.title3.bold())
+                    Text("\(viewModel.position + 1) of \(viewModel.queue.count)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+            }
+            Section {
+                TextField("Email", text: $viewModel.email)
+                    .keyboardType(.emailAddress)
+                    .textContentType(.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("Password", text: $viewModel.password)
+                    .textContentType(.password)
+                    .submitLabel(.go)
+                    .onSubmit { if canConnect { run { await viewModel.pairCurrent() } } }
+            } footer: {
+                Text("This device uses another account. If you set it up in the Tapo app, use your TP-Link email and password. They're kept only in this device's Keychain.")
+            }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 4) {
+                PrimaryButton(title: "Connect") { run { await viewModel.pairCurrent() } }
+                    .disabled(!canConnect)
+                Button("Skip This Device") { run { await viewModel.skip() } }
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+                    .padding(.vertical, 8)
+            }
+            .padding(.bottom, 8)
         }
     }
 
@@ -223,8 +298,8 @@ private struct PairingGuide {
             instruction = "Make sure the TV is on. A message appears on the TV screen — choose Allow with the remote."
             waiting = "Waiting for the TV…"
         case .tapo:
-            title = "Sign In to Tapo"
-            instruction = "Enter the TP-Link account you use in the Tapo app. It's used only on your Wi-Fi and stored in this iPhone's Keychain."
+            title = "Sign In to This Device"
+            instruction = "It was set up with another account, so HomeHub can't use its own. Enter the email and password it was set up with: your TP-Link account if you used the Tapo app. They stay in this device's Keychain."
             waiting = "Connecting…"
         case .goveeBluetooth:
             title = "Connecting over Bluetooth"
@@ -238,7 +313,7 @@ private struct PairingGuide {
     }
 }
 
-private struct StepLayout<Instruction: View, Status: View>: View {
+struct StepLayout<Instruction: View, Status: View>: View {
     let symbol: String
     var step: String?
     let title: LocalizedStringKey
@@ -273,7 +348,7 @@ private struct StepLayout<Instruction: View, Status: View>: View {
     }
 }
 
-private struct PrimaryButton: View {
+struct PrimaryButton: View {
     let title: LocalizedStringKey
     let action: () -> Void
 

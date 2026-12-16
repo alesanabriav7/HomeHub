@@ -12,6 +12,8 @@ struct HomeView: View {
     @State private var sceneEditor: SceneDraft?
     @State private var deviceToRename: Device?
     @State private var newName = ""
+    @State private var tapoHubs: [Connection] = []
+    @State private var sensorHub: Connection?
 
     private func startRenaming(_ device: Device) {
         newName = device.name
@@ -63,22 +65,11 @@ struct HomeView: View {
                         )
                     }
                     ForEach(DeviceKind.allCases, id: \.self) { kind in
-                        let devices = viewModel.allDevices.filter { $0.kind == kind }
-                        if !devices.isEmpty {
-                            DeviceSection(
-                                title: kind.sectionTitle,
-                                devices: devices,
-                                setAll: kind == .plug ? nil : { isOn in Task { await viewModel.setPower(isOn, for: devices) } },
-                                connection: connection(of:),
-                                toggle: { device in Task { await viewModel.send(.setPower(!device.isOnForDisplay), to: device) } },
-                                rename: { startRenaming($0) },
-                                remove: { connectionToRemove = $0 }
-                            )
-                        }
+                        deviceSection(kind)
                     }
                     let waiting = viewModel.groups.filter(\.devices.isEmpty).map(\.connection)
                     if !waiting.isEmpty {
-                        WaitingSection(connections: waiting) { connectionToRemove = $0 }
+                        WaitingSection(connections: waiting, hubs: tapoHubs, account: account(of:), addSensor: { sensorHub = $0 }) { connectionToRemove = $0 }
                     }
                 }
                 .padding(.horizontal)
@@ -102,7 +93,8 @@ struct HomeView: View {
             .navigationTitle("Home")
             .navigationDestination(for: Device.ID.self) { id in
                 let device = viewModel.device(id: id)
-                DeviceDetailView(device: device, connection: device.flatMap(connection(of:))) { command, device in
+                let connection = device.flatMap(connection(of:))
+                DeviceDetailView(device: device, connection: connection, account: connection.flatMap(account(of:))) { command, device in
                     await viewModel.send(command, to: device)
                 }
                 .toolbar {
@@ -209,6 +201,19 @@ struct HomeView: View {
         .task { await viewModel.observe() }
         .task { await viewModel.observeScenes() }
         .task { await viewModel.refresh() }
+        .sheet(item: $sensorHub) { hub in
+            NavigationStack {
+                TapoSensorPairingView(connection: hub, environment: environment)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done", role: .confirm) { sensorHub = nil }
+                        }
+                    }
+            }
+        }
+        .task(id: viewModel.groups.map(\.connection.id)) {
+            tapoHubs = await TapoSensorPairingViewModel.hubs(connections: environment.connections, secrets: environment.secrets)
+        }
         #if DEBUG
         .task {
             if let id = ProcessInfo.processInfo.environment["APP_OPEN_DEVICE"] { path = [id] }
@@ -225,6 +230,29 @@ struct HomeView: View {
 }
 
 private extension HomeView {
+    @ViewBuilder
+    private func deviceSection(_ kind: DeviceKind) -> some View {
+        let devices = viewModel.allDevices.filter { $0.kind == kind }
+        if !devices.isEmpty {
+            let setAll: ((Bool) -> Void)? = kind == .plug || kind == .sensor ? nil : { isOn in Task { await viewModel.setPower(isOn, for: devices) } }
+            DeviceSection(
+                title: kind.sectionTitle,
+                devices: devices,
+                setAll: setAll,
+                hubs: kind == .sensor ? tapoHubs : [],
+                addSensor: { sensorHub = $0 },
+                connection: connection(of:),
+                toggle: { device in Task { await viewModel.send(.setPower(!device.isOnForDisplay), to: device) } },
+                rename: { startRenaming($0) },
+                remove: { connectionToRemove = $0 }
+            )
+        }
+    }
+
+    func account(of connection: Connection) -> String? {
+        (try? environment.secrets.secret(for: connection.id))?.tapoAccountDescription
+    }
+
     func connection(of device: Device) -> Connection? {
         viewModel.groups.first { $0.id == device.connectionID }?.connection
     }
@@ -235,6 +263,8 @@ private struct DeviceSection: View {
     let title: LocalizedStringKey
     let devices: [Device]
     let setAll: ((Bool) -> Void)?
+    var hubs: [Connection] = []
+    var addSensor: (Connection) -> Void = { _ in }
     let connection: (Device) -> Connection?
     let toggle: (Device) -> Void
     let rename: (Device) -> Void
@@ -256,12 +286,14 @@ private struct DeviceSection: View {
                         .font(.subheadline.weight(.medium))
                         .disabled(!devices.contains(where: \.canControl))
                 }
+                AddSensorButton(hubs: hubs, addSensor: addSensor)
+                    .font(.subheadline.weight(.medium))
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: min(tileWidth, 340)), spacing: 12)], spacing: 12) {
                 ForEach(devices) { device in
                     DeviceTile(device: device) { toggle(device) }
                         .contextMenu {
-                            if device.canControl {
+                            if device.canControl && device.capabilities.contains(.power) {
                                 Button(device.isOnForDisplay ? "Turn Off" : "Turn On", systemImage: "power") { toggle(device) }
                             }
                             Button("Rename…", systemImage: "pencil") { rename(device) }
@@ -462,6 +494,9 @@ private extension HomeScene {
 /// Connections that haven't reported any device yet (asleep TV, unplugged bridge).
 private struct WaitingSection: View {
     let connections: [Connection]
+    let hubs: [Connection]
+    let account: (Connection) -> String?
+    let addSensor: (Connection) -> Void
     let remove: (Connection) -> Void
 
     var body: some View {
@@ -479,11 +514,16 @@ private struct WaitingSection: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(connection.name)
                             .font(.subheadline.weight(.semibold))
-                        Text("Pull down to refresh")
+                        Text(account(connection).map { "\($0) · \(String(localized: "Pull down to refresh"))" } ?? String(localized: "Pull down to refresh"))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
+                    if hubs.contains(connection) {
+                        Button("Add Sensor", systemImage: "plus") { addSensor(connection) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
                     Menu {
                         Button("Remove \(connection.name)…", systemImage: "trash", role: .destructive) { remove(connection) }
                     } label: {
@@ -497,6 +537,24 @@ private struct WaitingSection: View {
                 .padding(.horizontal, 12)
                 .frame(minHeight: 68)
                 .hubCard(recessed: true)
+            }
+        }
+    }
+}
+
+/// Adds a sensor to a Tapo hub; with several hubs, asks which one.
+private struct AddSensorButton: View {
+    let hubs: [Connection]
+    let addSensor: (Connection) -> Void
+
+    var body: some View {
+        if hubs.count == 1, let hub = hubs.first {
+            Button("Add Sensor", systemImage: "plus") { addSensor(hub) }
+        } else if hubs.count > 1 {
+            Menu("Add Sensor", systemImage: "plus") {
+                ForEach(hubs) { hub in
+                    Button(hub.name) { addSensor(hub) }
+                }
             }
         }
     }
@@ -534,7 +592,7 @@ private struct DeviceTile: View {
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.plain)
-                .disabled(!device.canControl)
+                .disabled(!device.canControl || !device.capabilities.contains(.power))
                 .accessibilityLabel(Text(device.isOnForDisplay ? "Turn Off \(device.name)" : "Turn On \(device.name)"))
                 .sensoryFeedback(.impact(weight: .light), trigger: taps)
 
@@ -590,8 +648,11 @@ extension Device {
         state.isOn && (state.isReachable || kind != .tv)
     }
 
-    /// Secondary line for lists: why it can't be used, or what a TV is showing.
+    /// Secondary line for lists: why it can't be used, what a TV is showing, or a sensor's reading.
     var status: String? {
+        if kind == .sensor, state.isReachable, let climate = state.climate {
+            return climate.formatted
+        }
         if kind == .tv {
             guard state.isReachable, state.isOn else { return String(localized: "Off") }
             let sources = (state.media?.inputs ?? []) + (state.media?.apps ?? [])
@@ -607,6 +668,7 @@ extension DeviceKind {
         case .light: "lightbulb"
         case .plug: "powerplug"
         case .tv: "tv"
+        case .sensor: "thermometer.medium"
         }
     }
 }
@@ -617,11 +679,16 @@ extension DeviceKind {
         case .light: "Lights"
         case .plug: "Plugs"
         case .tv: "TVs"
+        case .sensor: "Sensors"
         }
     }
 
     var onTint: Color {
-        self == .tv ? .blue : .yellow
+        switch self {
+        case .tv: .blue
+        case .sensor: .orange
+        case .light, .plug: .yellow
+        }
     }
 }
 

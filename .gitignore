@@ -6,3 +6,4 @@ screenshots/current/
 build/
 dist/
 .claude/
+.homehub.env
