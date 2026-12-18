@@ -37,7 +37,12 @@ struct TVControls: View {
                     }
                 }
             } footer: {
-                if !isAvailable {
+                if !device.state.isReachable {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Couldn't reach \(device.name). Check that it's on and on the same Wi-Fi.", systemImage: "exclamationmark.triangle.fill")
+                        Text("If it's off, turning it on wakes it through Apple Home or Wake-on-LAN, which needs “Turn on via Wi-Fi” (LG) or “Power On with Mobile” (Samsung).")
+                    }
+                } else if !isAvailable {
                     Text("The TV is asleep. LG TVs in Apple Home turn on through HomeKit; otherwise HomeHub uses Wake-on-LAN, which needs “Turn on via Wi-Fi” (LG) or “Power On with Mobile” (Samsung).")
                 }
             }

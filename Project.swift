@@ -34,6 +34,10 @@ let project = Project(
                 "NSBluetoothAlwaysUsageDescription": "HomeHub controls Govee lights nearby over Bluetooth.",
                 "NSHomeKitUsageDescription": "HomeHub uses Apple Home to turn on your TV when it's asleep.",
                 "NSAppTransportSecurity": .dictionary(["NSAllowsLocalNetworking": true]),
+                // iCloud sync: an empty value turns it off for a build signed without iCloud.
+                "HomeHubCloudContainer": "$(HOMEHUB_CLOUD_CONTAINER)",
+                "HomeHubKeychainGroup": "$(HOMEHUB_KEYCHAIN_GROUP)",
+                "UIBackgroundModes": .array(["remote-notification"]),
             ]),
             sources: ["App/Sources/**"],
             resources: ["App/Resources/Assets.xcassets", "App/Resources/AppIcon.icon", "App/Resources/AppIcon-Bright.icon", "App/Resources/AppIcon-Twilight.icon"],
@@ -46,12 +50,17 @@ let project = Project(
                 "com.apple.security.network.client": true,
                 "com.apple.security.network.server": true,
                 "com.apple.security.device.bluetooth": true,
+                // iCloud sync of the home's setup (CloudKit) and of device keys (iCloud Keychain), shared by the iOS and Mac apps.
+                "com.apple.developer.icloud-container-identifiers": .array(["$(HOMEHUB_CLOUD_CONTAINER)"]),
+                "com.apple.developer.icloud-services": .array(["CloudKit"]),
+                "aps-environment": "development",
+                "keychain-access-groups": .array(["$(HOMEHUB_KEYCHAIN_GROUP)"]),
             ]),
             dependencies: [
                 .external(name: "GRDB"),
             ],
             // HomeKit, Bluetooth and the sandbox need a real development certificate on Mac, not ad-hoc signing.
-            settings: .settings(base: ["CODE_SIGN_IDENTITY[sdk=macosx*]": "Apple Development", "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "App/Resources/HomeHub-Mac.entitlements", "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES": "AppIcon-Bright AppIcon-Twilight", "ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS": "YES"])
+            settings: .settings(base: ["HOMEHUB_CLOUD_CONTAINER": .string("iCloud.\(bundleID)"), "HOMEHUB_KEYCHAIN_GROUP": .string("$(AppIdentifierPrefix)\(bundleID)"), "CODE_SIGN_IDENTITY[sdk=macosx*]": "Apple Development", "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "App/Resources/HomeHub-Mac.entitlements", "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES": "AppIcon-Bright AppIcon-Twilight", "ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS": "YES"])
         ),
         .target(
             name: "HomeHubTests",

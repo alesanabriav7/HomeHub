@@ -63,7 +63,7 @@ nonisolated struct LGWebOSProvider: DeviceProvider {
             _ = try await session.request("ssap://system.launcher/launch", payload: ["id": id])
         case .press(let key):
             try await session.press(LGMessage.buttonName(key))
-        case .setBrightness, .setColor:
+        case .setBrightness, .setColor, .move:
             throw DeviceHubError.unsupported(command.requiredCapability)
         }
     }

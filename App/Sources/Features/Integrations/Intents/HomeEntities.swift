@@ -24,7 +24,8 @@ nonisolated struct DeviceEntity: IndexedEntity {
         brightness = device.capabilities.contains(.brightness) ? device.state.brightness : nil
     }
 
-    static func controls(_ device: Device) -> Bool { device.kind != .sensor }
+    /// Cameras only when HomeHub can switch their privacy mode: "off" covers the lens.
+    static func controls(_ device: Device) -> Bool { device.kind != .sensor && (device.kind != .camera || device.capabilities.contains(.power)) }
 
     // What Shortcuts can read, compare and pass on, e.g. "If Is On is false".
     @ComputedProperty(title: "Name") var deviceName: String { name }
@@ -38,6 +39,7 @@ nonisolated struct DeviceEntity: IndexedEntity {
         case .plug: "powerplug.fill"
         case .tv: "tv.fill"
         case .sensor: "thermometer.medium"
+        case .camera: "video.fill"
         }
     }
 

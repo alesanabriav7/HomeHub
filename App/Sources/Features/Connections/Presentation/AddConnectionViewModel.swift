@@ -10,6 +10,9 @@ final class AddConnectionViewModel {
     var host = ""
     var email = ""
     var password = ""
+    var cameraUsername = ""
+    var cameraPassword = ""
+    var tpLinkPassword = ""
     private(set) var discovered: [DiscoveredDevice] = []
     private(set) var isSearching = false
     private(set) var isSaving = false
@@ -44,6 +47,7 @@ final class AddConnectionViewModel {
         return switch kind {
         case .lgWebOS, .samsungTizen: String(localized: "Choose Allow on the TV screen.")
         case .hue: String(localized: "Waiting for the bridge…")
+        case .tapoCamera: String(localized: "Signing in to the camera…")
         case .govee, .goveeBluetooth, .tapo: nil
         }
     }
@@ -74,12 +78,17 @@ final class AddConnectionViewModel {
         defer { isSaving = false }
         do {
             let setup = ConnectionSetup(connections: connections, secrets: secrets, hub: hub, pairing: pairing, now: now)
-            try await setup.add(kind: kind, name: name, host: host, tapoEmail: email, tapoPassword: password)
+            let camera = ConnectionSetup.CameraLogin(username: cameraUsername, password: cameraPassword, tpLinkPassword: tpLinkPassword)
+            try await setup.add(kind: kind, name: name, host: host, tapoEmail: email, tapoPassword: password, camera: camera)
             return true
         } catch HuePairingError.linkButtonNotPressed {
             errorMessage = String(localized: "Press the round link button on the Hue bridge, then tap Pair again within 30 seconds.")
         } catch TVError.rejected, TVError.pairingTimedOut, LocalWebSocketError.timedOut {
             errorMessage = String(localized: "The TV didn't allow HomeHub. Turn the TV on, tap \(kind == .hue ? "Pair" : "Add") again, and choose Allow on the TV screen.")
+        } catch ConnectionError.missingCredentials where kind == .tapoCamera {
+            errorMessage = String(localized: "Enter the camera account you created in the Tapo app: camera → Settings → Advanced Settings → Camera Account.")
+        } catch ONVIFError.unauthorized {
+            errorMessage = String(localized: "The camera turned down this camera account. Check the username and password in the Tapo app: camera → Settings → Advanced Settings → Camera Account.")
         } catch ConnectionError.missingCredentials {
             errorMessage = String(localized: "This device wasn't set up with HomeHub. Enter the TP-Link account it uses.")
         } catch ConnectionError.missingHost {

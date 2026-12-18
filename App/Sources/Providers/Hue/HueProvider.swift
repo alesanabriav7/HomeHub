@@ -1,7 +1,7 @@
 import Foundation
 
 /// Philips Hue bridge, local CLIP v2 API: `https://<bridge>/clip/v2/resource/light`.
-nonisolated struct HueProvider: DeviceProvider {
+nonisolated struct HueProvider: ChangeStreaming {
     let connection: Connection
     let applicationKey: String
     let session: URLSession
@@ -9,11 +9,19 @@ nonisolated struct HueProvider: DeviceProvider {
     init(connection: Connection, applicationKey: String) {
         self.connection = connection
         self.applicationKey = applicationKey
+        let configuration = URLSessionConfiguration.ephemeral
+        // A bridge that moved or lost power fails in seconds, not the system's default minute.
+        configuration.timeoutIntervalForRequest = 8
         self.session = URLSession(
-            configuration: .ephemeral,
+            configuration: configuration,
             delegate: LocalBridgeTrustDelegate(host: connection.host),
             delegateQueue: nil
         )
+    }
+
+    /// A command already on its way still completes; the session goes once nothing uses it.
+    func close() {
+        session.finishTasksAndInvalidate()
     }
 
     func fetchDevices() async throws -> [Device] {
@@ -34,16 +42,51 @@ nonisolated struct HueProvider: DeviceProvider {
         try HueAPIError.check(response)
     }
 
+    /// CLIP v2 event stream: the bridge pushes every change, including ones from the Hue app and wall switches.
+    func streamChanges(_ changed: @escaping @Sendable () -> Void) async throws {
+        var request = URLRequest(url: try url("/eventstream/clip/v2"))
+        request.setValue(applicationKey, forHTTPHeaderField: "hue-application-key")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        // The stream can be quiet for long stretches; a silent one is reopened, not treated as a failure.
+        request.timeoutInterval = 300
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            try HueAPIError.check(response)
+            Log.hue.info("Listening to \(connection.host, privacy: .public) for changes")
+            for try await line in bytes.lines where HueEventStream.isLightChange(line) {
+                changed()
+            }
+        } catch let error as URLError where error.code == .timedOut {
+            return
+        }
+    }
+
     private func url(_ path: String) throws -> URL {
         guard let url = URL(string: "https://\(connection.host)\(path)") else { throw HueAPIError.invalidHost }
         return url
     }
 }
 
-nonisolated enum HueAPIError: Error, Equatable {
+nonisolated enum HueEventStream {
+    /// One `data:` line of the stream: a JSON array of events, each listing the resources that changed.
+    static func isLightChange(_ line: String) -> Bool {
+        struct Event: Decodable {
+            struct Resource: Decodable { let type: String }
+            let data: [Resource]
+        }
+        guard line.hasPrefix("data:"),
+              let events = try? JSONDecoder().decode([Event].self, from: Data(line.dropFirst(5).utf8))
+        else { return false }
+        return events.contains { $0.data.contains { $0.type == "light" || $0.type == "grouped_light" } }
+    }
+}
+
+nonisolated enum HueAPIError: Error, Equatable, DeviceIssueDescribing {
     case invalidHost
     case unauthorized
     case status(Int)
+
+    var deviceIssue: DeviceIssue { self == .unauthorized ? .credentialsRejected : .noResponse }
 
     static func check(_ response: URLResponse) throws {
         guard let http = response as? HTTPURLResponse else { return }

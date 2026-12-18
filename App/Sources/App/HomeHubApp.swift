@@ -5,6 +5,8 @@ import SwiftUI
 struct HomeHubApp: App {
     private let environment: Result<AppEnvironment, any Error>
     @State private var routineHost = RoutineHost()
+    @State private var cloudSync: CloudSyncController?
+    @Environment(\.scenePhase) private var scenePhase
     #if targetEnvironment(macCatalyst)
     @State private var integrations: IntegrationsController?
     #endif
@@ -15,6 +17,7 @@ struct HomeHubApp: App {
         if case .success(let environment) = environment {
             let control = environment.control
             AppDependencyManager.shared.add(dependency: control)
+            _cloudSync = State(initialValue: CloudSyncController(sync: environment.cloudSync))
             #if targetEnvironment(macCatalyst)
             _integrations = State(initialValue: IntegrationsController(control: control, secrets: environment.secrets))
             #endif
@@ -29,6 +32,15 @@ struct HomeHubApp: App {
                     .environment(routineHost)
                     .hubAppearance()
                     .task { await SpotlightIndexer.run(control: environment.control, devices: environment.devices, scenes: environment.scenes) }
+                    .environment(cloudSync)
+                    .task {
+                        // Pushes from iCloud tell this device when another one changed something.
+                        if cloudSync?.isAvailable == true { UIApplication.shared.registerForRemoteNotifications() }
+                        await cloudSync?.run()
+                    }
+                    .onChange(of: scenePhase) { _, phase in
+                        if phase == .active { Task { await cloudSync?.fetchNow() } }
+                    }
                     #if targetEnvironment(macCatalyst)
                     .environment(integrations)
                     .task { await integrations?.applyAPISettings() }

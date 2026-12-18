@@ -84,6 +84,22 @@ nonisolated struct AppDatabase: Sendable {
         migrator.registerMigration("v6_addRoutineTemperature") { db in
             try db.alter(table: "routine") { t in t.add(column: "temperature", .jsonText) }
         }
+        migrator.registerMigration("v7_createCloudSync") { db in
+            // What iCloud holds, as last sent or received, so local edits can be told apart from synced ones.
+            try db.create(table: "syncRecord") { t in
+                t.primaryKey("recordName", .text)
+                t.column("payload", .blob).notNull()
+                t.column("systemFields", .blob)
+                t.column("isPendingApply", .boolean).notNull().defaults(to: false)
+            }
+            try db.create(table: "syncEngineState") { t in
+                t.primaryKey("id", .integer)
+                t.column("data", .blob).notNull()
+            }
+        }
+        migrator.registerMigration("v8_addRoutineMotion") { db in
+            try db.alter(table: "routine") { t in t.add(column: "motion", .jsonText) }
+        }
         return migrator
     }
 }

@@ -10,6 +10,8 @@ import os
 /// - Failed actions are retried after refreshing their connection, on the `retryDelays` schedule.
 /// - Temperature routines read their sensors every `sensorInterval` and run when the reading crosses the threshold,
 ///   once per crossing. A reading that already meets the condition when HomeHub starts counts as a crossing.
+/// - Motion routines listen to their cameras and run when motion starts, at most once per `motionCooldown`,
+///   so a pet walking around doesn't switch things over and over.
 actor RoutineRunner {
     private let routines: any RoutineRepository
     private let devices: any DeviceRepository
@@ -20,6 +22,7 @@ actor RoutineRunner {
     private let grace: TimeInterval
     private let retryDelays: [Duration]
     private let sensorInterval: Duration
+    private let motionCooldown: TimeInterval
     /// Whether each temperature routine's condition held at the last reading, to run only when it starts holding.
     private var temperatureMet: [Routine.ID: Bool] = [:]
 
@@ -32,9 +35,11 @@ actor RoutineRunner {
         grace: TimeInterval = 10 * 60,
         retryDelays: [Duration] = [.seconds(20), .seconds(60), .seconds(180)],
         sensorInterval: Duration = .seconds(60),
+        motionCooldown: TimeInterval = 5 * 60,
         now: @escaping @Sendable () -> Date = { .now }
     ) {
         self.sensorInterval = sensorInterval
+        self.motionCooldown = motionCooldown
         self.routines = routines
         self.devices = devices
         self.connections = connections
@@ -49,6 +54,7 @@ actor RoutineRunner {
         await withDiscardingTaskGroup { group in
             group.addTask { await self.runSchedule() }
             group.addTask { await self.watchTemperatures() }
+            group.addTask { await self.watchMotion() }
         }
     }
 
@@ -129,6 +135,61 @@ actor RoutineRunner {
             guard met, wasMet != true, routine.weekdays.contains(today) else { continue }
             Log.routines.info("'\(routine.name, privacy: .public)': \(reading, privacy: .public) °C is \(trigger.isAbove ? "above" : "below", privacy: .public) \(trigger.celsius, privacy: .public) °C")
             try? await routines.markRan(id: routine.id, at: now(), failures: 0)
+            due.append(routine)
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for routine in due { group.addTask { await self.execute(routine) } }
+        }
+        return due
+    }
+
+    /// Keeps one motion subscription per camera that an enabled routine watches; checks for edits every minute.
+    private func watchMotion() async {
+        var watchers: [Device.ID: Task<Void, Never>] = [:]
+        while !Task.isCancelled {
+            let cameras = Set(((try? await routines.all()) ?? []).filter(\.isEnabled).compactMap(\.motion?.cameraID))
+            for (id, watcher) in watchers where !cameras.contains(id) {
+                watcher.cancel()
+                watchers[id] = nil
+            }
+            for id in cameras where watchers[id] == nil {
+                watchers[id] = Task { await self.watchCamera(id) }
+            }
+            try? await Task.sleep(for: .seconds(60))
+        }
+        for watcher in watchers.values { watcher.cancel() }
+    }
+
+    /// Listens to one camera, subscribing again (with growing pauses) whenever it stops answering.
+    private func watchCamera(_ id: Device.ID) async {
+        var failures = 0
+        while !Task.isCancelled {
+            if let camera = ((try? await devices.all()) ?? []).first(where: { $0.id == id }) {
+                do {
+                    for try await isMotion in try await hub.motionEvents(of: camera) {
+                        failures = 0
+                        if isMotion { await motionStarted(on: id) }
+                    }
+                } catch {
+                    failures += 1
+                    Log.routines.error("Motion from '\(camera.name, privacy: .public)' stopped (\(failures)): \(String(describing: error), privacy: .public)")
+                }
+            }
+            try? await Task.sleep(for: .seconds(min(300, 5 << min(failures, 6))))
+        }
+    }
+
+    /// Runs each enabled motion routine for this camera that's active today and hasn't run within the cooldown.
+    @discardableResult
+    func motionStarted(on cameraID: Device.ID) async -> [Routine] {
+        let all = (try? await routines.all()) ?? []
+        let current = now()
+        let today = calendar.component(.weekday, from: current)
+        var due: [Routine] = []
+        for routine in all where routine.isEnabled && routine.motion?.cameraID == cameraID && routine.weekdays.contains(today) {
+            if let lastRun = routine.lastRunAt, current.timeIntervalSince(lastRun) < motionCooldown { continue }
+            Log.routines.info("'\(routine.name, privacy: .public)': motion")
+            try? await routines.markRan(id: routine.id, at: current, failures: 0)
             due.append(routine)
         }
         await withTaskGroup(of: Void.self) { group in

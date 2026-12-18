@@ -10,6 +10,7 @@ struct SettingsView: View {
         case routines
         #endif
         case integrations
+        case iCloud
         case about
         var id: Self { self }
 
@@ -22,6 +23,7 @@ struct SettingsView: View {
             case .routines: "Routines"
             #endif
             case .integrations: "Integrations"
+            case .iCloud: "iCloud"
             case .about: "About"
             }
         }
@@ -35,6 +37,7 @@ struct SettingsView: View {
             case .routines: "clock.fill"
             #endif
             case .integrations: "waveform.circle.fill"
+            case .iCloud: "icloud.fill"
             case .about: "house.fill"
             }
         }
@@ -48,6 +51,7 @@ struct SettingsView: View {
             case .routines: .blue
             #endif
             case .integrations: .teal
+            case .iCloud: .cyan
             case .about: .purple
             }
         }
@@ -90,6 +94,7 @@ struct SettingsView: View {
                     case .routines: RoutinesSettingsPage(host: host)
                     #endif
                     case .integrations: IntegrationsPage()
+                    case .iCloud: CloudSyncPage()
                     case .about: AboutPage()
                     }
                 }
@@ -478,6 +483,38 @@ private struct RoutinesSettingsPage: View {
 }
 #endif
 
+private struct CloudSyncPage: View {
+    @Environment(CloudSyncController.self) private var cloudSync: CloudSyncController?
+
+    var body: some View {
+        SettingsPage {
+            SettingsGroup(
+                title: "iCloud Sync",
+                footer: "Your connections, device names, scenes and routines stay the same on every iPhone, iPad and Mac signed in to your iCloud, and device keys sync through iCloud Keychain. It's end-to-end encrypted, and HomeHub has no server. Each device still talks to your lights and plugs on your Wi-Fi."
+            ) {
+                if let cloudSync, cloudSync.isAvailable {
+                    Toggle("Sync with iCloud", isOn: Binding(get: { cloudSync.isEnabled }, set: { enabled in Task { await cloudSync.setEnabled(enabled) } }))
+                    Divider().padding(.vertical, 12)
+                    LabeledContent("Status") { Text(statusText(cloudSync.status)) }
+                } else {
+                    Text("iCloud sync isn't available in this version of HomeHub.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func statusText(_ status: CloudSyncStatus) -> String {
+        switch status {
+        case .off: String(localized: "Off")
+        case .noAccount: String(localized: "Sign in to iCloud to sync.")
+        case .syncing: String(localized: "Syncing…")
+        case .upToDate(let date): String(localized: "Up to date, \(date.formatted(date: .omitted, time: .shortened))")
+        case .failed(let message): message
+        }
+    }
+}
+
 private struct AboutPage: View {
     var body: some View {
         SettingsPage {
@@ -489,9 +526,9 @@ private struct AboutPage: View {
             }
             .frame(maxWidth: .infinity)
             SettingsGroup(title: "Privacy") {
-                Label("Everything runs on your Wi-Fi and Bluetooth. No account, no cloud.", systemImage: "lock.shield")
+                Label("Everything runs on your Wi-Fi and Bluetooth. No HomeHub account or server.", systemImage: "lock.shield")
                 Divider().padding(.vertical, 12)
-                Label("Device keys stay in your Keychain.", systemImage: "key")
+                Label("Device keys stay in your Keychain. With iCloud sync, they sync through iCloud Keychain, end-to-end encrypted.", systemImage: "key")
             }
             SettingsGroup(title: "Troubleshooting") {
                 Text("Diagnostic logs are in Console under the subsystem \(Log.subsystem).")

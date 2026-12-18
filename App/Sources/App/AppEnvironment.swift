@@ -12,6 +12,8 @@ nonisolated struct AppEnvironment: Sendable {
     let routines: any RoutineRepository
     let routineRunner: RoutineRunner
     let scenes: any SceneRepository
+    /// Nil where iCloud isn't available (previews, the portable Mac download, builds signed without iCloud).
+    var cloudSync: CloudSync? = nil
 
     var control: HomeControl { HomeControl(devices: devices, scenes: scenes, hub: hub) }
 
@@ -19,7 +21,17 @@ nonisolated struct AppEnvironment: Sendable {
         let database = try AppDatabase.onDisk()
         let connections = GRDBConnectionRepository(database: database)
         let devices = GRDBDeviceRepository(database: database)
-        let secrets = KeychainSecretStore(service: "\(AppIdentity.bundleID).connections")
+        let service = "\(AppIdentity.bundleID).connections"
+        #if PORTABLE
+        let syncGroup: String? = nil
+        let containerIdentifier: String? = nil
+        #else
+        let info = Bundle.main.infoDictionary ?? [:]
+        let syncGroup = KeychainSecretStore.usableGroup(info["HomeHubKeychainGroup"] as? String, service: service)
+        let containerIdentifier = (info["HomeHubCloudContainer"] as? String).flatMap { $0.isEmpty || $0.hasPrefix("$(") ? nil : $0 }
+        #endif
+        let secrets = KeychainSecretStore(service: service, syncGroup: syncGroup, localOnly: [IntegrationsController.tokenAccount])
+        secrets.moveItemsToSync()
         let goveeTransport = GoveeLANTransport()
         let goveeBluetooth = GoveeBLECentral()
         #if PORTABLE
@@ -29,8 +41,13 @@ nonisolated struct AppEnvironment: Sendable {
         let tvPower: (any TVPowerControlling)? = HomeKitTVPower()
         #endif
         let factory = LiveProviderFactory(secrets: secrets, goveeTransport: goveeTransport, tvPower: tvPower, goveeBluetooth: goveeBluetooth)
-        let hub = DeviceHub(connections: connections, devices: devices, factory: factory)
+        let hub = DeviceHub(connections: connections, devices: devices, factory: factory, hostFinder: LocalHostFinder())
         let routines = GRDBRoutineRepository(database: database)
+        let cloudSync = containerIdentifier.map { identifier in
+            CloudSync(store: SyncStore(database: database), containerIdentifier: identifier) { id in
+                if let connection = try? await connections.connection(id: id) { await hub.refresh(connection) }
+            }
+        }
         return AppEnvironment(
             connections: connections,
             devices: devices,
@@ -43,7 +60,8 @@ nonisolated struct AppEnvironment: Sendable {
             pairing: LivePairing(),
             routines: routines,
             routineRunner: RoutineRunner(routines: routines, devices: devices, connections: connections, hub: hub, calendar: .autoupdatingCurrent),
-            scenes: GRDBSceneRepository(database: database)
+            scenes: GRDBSceneRepository(database: database),
+            cloudSync: cloudSync
         )
     }
 

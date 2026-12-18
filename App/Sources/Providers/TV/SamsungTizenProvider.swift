@@ -64,7 +64,7 @@ nonisolated struct SamsungTizenProvider: DeviceProvider {
             try await launch(appID: id)
         case .press(let key):
             try await remote.press(SamsungMessage.keyCode(key))
-        case .setBrightness, .setColor, .selectInput:
+        case .setBrightness, .setColor, .selectInput, .move:
             throw DeviceHubError.unsupported(command.requiredCapability)
         }
     }

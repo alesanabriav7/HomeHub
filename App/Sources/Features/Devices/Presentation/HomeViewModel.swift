@@ -132,15 +132,32 @@ final class HomeViewModel {
 
     func refresh() async {
         do {
-            let failed = try await hub.refreshAll()
-            if !failed.isEmpty {
-                let names = failed.map(\.name).formatted(.list(type: .and))
-                errorMessage = String(localized: "Couldn't reach \(names). Check that they're on and on the same Wi-Fi.")
-            }
+            // A device that doesn't answer shows "No Response" on its tile and explains why in its detail,
+            // like Apple Home: a TV that's off isn't worth an alert every time Home refreshes.
+            _ = try await hub.refreshAll()
         } catch {
             Log.home.error("Refresh failed: \(String(describing: error), privacy: .public)")
             errorMessage = String(localized: "Couldn't refresh your devices.")
         }
+    }
+
+    /// How often Home re-reads devices that don't push their changes (Tapo, Govee, TVs), and Hue as a backstop.
+    static let pollInterval: Duration = .seconds(30)
+
+    /// Keeps Home current while it's in the foreground: a refresh now, then a poll that also picks up
+    /// a key that arrived late from iCloud Keychain. Returns when the task is cancelled.
+    func keepFresh() async {
+        await refresh()
+        while !Task.isCancelled {
+            try? await Task.sleep(for: Self.pollInterval)
+            guard !Task.isCancelled else { return }
+            await refresh()
+        }
+    }
+
+    /// Hue's pushed changes (Hue app, wall switches) as they happen, until cancelled.
+    func streamChanges() async {
+        await hub.streamChanges()
     }
 
     func send(_ command: DeviceCommand, to device: Device) async {
@@ -153,6 +170,10 @@ final class HomeViewModel {
             Log.home.error("Command failed: \(String(describing: error), privacy: .public)")
             errorMessage = String(localized: "\(device.name) didn't respond. Try again.")
         }
+    }
+
+    func liveStream(of device: Device) async throws -> CameraStream {
+        try await hub.liveStream(of: device)
     }
 
     /// TVs take a few seconds to wake or sleep; read their real state once they settle.

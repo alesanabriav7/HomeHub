@@ -28,7 +28,7 @@ final class ScriptedPairing: ConnectionPairing {
         case .lgWebOS, .samsungTizen:
             if tvRejects { throw TVError.rejected("no") }
             return .tvClientKey("key")
-        case .govee, .goveeBluetooth, .tapo:
+        case .govee, .goveeBluetooth, .tapo, .tapoCamera:
             return nil
         }
     }

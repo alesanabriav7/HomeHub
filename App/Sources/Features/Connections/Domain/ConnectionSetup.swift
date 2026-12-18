@@ -9,14 +9,28 @@ nonisolated struct ConnectionSetup: Sendable {
     var now: @Sendable () -> Date = { .now }
     /// Whether a Tapo device at a host accepts an account; injectable so tests stay off the network.
     var tapoAccepts: @Sendable (TapoAccount, String) async -> Bool = { await TapoOnboarding.accepts($0, host: $1) }
+    /// Signs in to a camera with its account before it's saved, so a typo shows up now rather than as "Sign-In Needed".
+    var cameraAccepts: @Sendable (Connection, ConnectionSecret) async throws -> Void = { connection, secret in
+        guard case .cameraAccount(let username, let password, let tpLinkPassword) = secret else { return }
+        let provider = TapoCameraProvider(connection: connection, username: username, password: password, tpLinkPassword: tpLinkPassword)
+        defer { provider.close() }
+        _ = try await provider.fetchDevices()
+    }
 
     @discardableResult
-    func add(kind: ProviderKind, name: String, host: String, tapoEmail: String = "", tapoPassword: String = "") async throws -> Connection {
+    func add(kind: ProviderKind, name: String, host: String, tapoEmail: String = "", tapoPassword: String = "", camera: CameraLogin? = nil) async throws -> Connection {
         let connection = try Connection.new(kind: kind, name: name, host: host, now: now())
         let secret: ConnectionSecret?
         if kind == .tapo {
             let account = try await tapoAccount(host: connection.host, email: tapoEmail, password: tapoPassword)
             secret = .tapoAccount(email: account.email, password: account.password)
+        } else if kind == .tapoCamera {
+            let username = camera?.username.trimmingCharacters(in: .whitespaces) ?? ""
+            guard !username.isEmpty, let password = camera?.password, !password.isEmpty else { throw ConnectionError.missingCredentials }
+            let tpLinkPassword = camera?.tpLinkPassword.isEmpty == false ? camera?.tpLinkPassword : nil
+            let account = ConnectionSecret.cameraAccount(username: username, password: password, tpLinkPassword: tpLinkPassword)
+            try await cameraAccepts(connection, account)
+            secret = account
         } else {
             secret = try await pairing.pair(kind, host: connection.host)
         }
@@ -24,6 +38,13 @@ nonisolated struct ConnectionSetup: Sendable {
         try await connections.save(connection)
         await hub.refresh(connection)
         return connection
+    }
+
+    /// What the person types for a camera: the camera account from the Tapo app, and the TP-Link password for privacy mode.
+    struct CameraLogin: Sendable {
+        var username: String
+        var password: String
+        var tpLinkPassword: String = ""
     }
 
     /// HomeHub's own local account first, so devices it set up never ask for credentials; then the one typed in.

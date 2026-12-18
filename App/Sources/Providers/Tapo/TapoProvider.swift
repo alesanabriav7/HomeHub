@@ -21,6 +21,10 @@ nonisolated struct TapoProvider: DeviceProvider {
         let reply = try await session.call(TapoMessage.request("set_device_info", params: try TapoMessage.params(for: command)))
         try TapoMessage.checkResult(reply)
     }
+
+    func close() {
+        session.close()
+    }
 }
 
 nonisolated enum TapoError: Error, Equatable {

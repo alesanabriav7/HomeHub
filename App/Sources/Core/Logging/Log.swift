@@ -16,9 +16,11 @@ nonisolated enum Log {
     static let goveeLAN = Logger(subsystem: subsystem, category: "GoveeLAN")
     static let goveeBluetooth = Logger(subsystem: subsystem, category: "GoveeBluetooth")
     static let tapo = Logger(subsystem: subsystem, category: "Tapo")
+    static let camera = Logger(subsystem: subsystem, category: "Camera")
     static let lg = Logger(subsystem: subsystem, category: "LG")
     static let samsung = Logger(subsystem: subsystem, category: "Samsung")
     static let homeKit = Logger(subsystem: subsystem, category: "HomeKit")
+    static let sync = Logger(subsystem: subsystem, category: "Sync")
 }
 
 extension ContinuousClock.Instant {

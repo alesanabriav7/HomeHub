@@ -5,6 +5,8 @@ import Security
 /// Runs the local API on this Mac and owns its settings and access token.
 @MainActor @Observable
 final class IntegrationsController {
+    /// The Keychain account of the local API token. It stays on this Mac; it never syncs.
+    nonisolated static let tokenAccount = "homehub.local-api"
     enum APIStatus: Equatable {
         case off
         case starting
@@ -51,7 +53,7 @@ final class IntegrationsController {
     private enum Keys {
         static let enabled = "integrations.localAPI.enabled"
         static let network = "integrations.localAPI.allowsNetwork"
-        static let tokenAccount = "homehub.local-api"
+        static let tokenAccount = IntegrationsController.tokenAccount
     }
 
     init(control: HomeControl, secrets: any SecretStore, defaults: UserDefaults = .standard) {

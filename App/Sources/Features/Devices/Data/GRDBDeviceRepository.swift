@@ -50,6 +50,8 @@ nonisolated struct GRDBDeviceRepository: DeviceRepository {
                 try DeviceRecord.fetchAll(db).map(\.device)
                     .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             }
+            // Polling rewrites the same rows every few seconds; only real changes reach the UI.
+            .removeDuplicates()
             .values(in: database.reader)
     }
 
@@ -62,10 +64,15 @@ nonisolated struct GRDBDeviceRepository: DeviceRepository {
             let existing = try DeviceRecord.filter(Column("connectionId") == connectionID).fetchAll(db)
             let customNames = Dictionary(existing.compactMap { record in record.customName.map { (record.id, $0) } }) { first, _ in first }
             let knownInfo = Dictionary(existing.compactMap { record in record.info.map { (record.id, $0) } }) { first, _ in first }
+            // Govee over Bluetooth can't read its color back: keep the last one set instead of blanking it on every refresh.
+            let knownColors = Dictionary(existing.compactMap { record in record.state.color.map { (record.id, $0) } }) { first, _ in first }
             _ = try DeviceRecord.filter(Column("connectionId") == connectionID).deleteAll(db)
             for device in devices where device.connectionID == connectionID {
                 var record = DeviceRecord(device)
                 record.customName = customNames[record.id]
+                if record.state.color == nil, device.capabilities.contains(.color) {
+                    record.state.color = knownColors[record.id]
+                }
                 if let known = knownInfo[record.id] {
                     record.info = DeviceInfo(
                         model: record.info?.model ?? known.model,
@@ -77,10 +84,12 @@ nonisolated struct GRDBDeviceRepository: DeviceRepository {
         }
     }
 
-    func markUnreachable(connectionID: Connection.ID) async throws {
+    func markUnreachable(connectionID: Connection.ID, issue: DeviceIssue) async throws {
         try await database.writer.write { db in
             for var record in try DeviceRecord.filter(Column("connectionId") == connectionID).fetchAll(db) {
+                guard record.state.isReachable || record.state.issue != issue else { continue }
                 record.state.isReachable = false
+                record.state.issue = issue
                 try record.update(db)
             }
         }

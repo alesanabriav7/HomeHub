@@ -73,6 +73,8 @@ struct AddConnectionView: View {
                         Text("Before pairing, press the round link button on top of the bridge.")
                     case .lgWebOS, .samsungTizen:
                         Text("Turn the TV on. When you tap Add, the TV asks whether to allow HomeHub.")
+                    case .tapoCamera:
+                        Text("Mains-powered Tapo cameras such as the C211. Battery cameras don't offer local video.")
                     case .govee, .goveeBluetooth, .tapo:
                         EmptyView()
                     }
@@ -93,6 +95,27 @@ struct AddConnectionView: View {
                 } footer: {
                     if viewModel.kind == .govee {
                         Text("Turn on LAN Control for this light in the Govee app.")
+                    }
+                }
+
+                if viewModel.kind == .tapoCamera {
+                    Section {
+                        TextField("Camera Account Username", text: $viewModel.cameraUsername)
+                            .textContentType(.username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("Camera Account Password", text: $viewModel.cameraPassword)
+                            .textContentType(.password)
+                    } header: {
+                        Text("Camera Account")
+                    } footer: {
+                        Text("Create it in the Tapo app: camera → Settings → Advanced Settings → Camera Account. HomeHub uses it for video, pan and tilt, and motion, only on your network. It stays in the Keychain.")
+                    }
+                    Section {
+                        SecureField("TP-Link Password (Optional)", text: $viewModel.tpLinkPassword)
+                            .textContentType(.password)
+                    } footer: {
+                        Text("The camera asks for your TP-Link account password before it turns privacy mode on or off. It's sent only to the camera, never to TP-Link or any cloud.")
                     }
                 }
 

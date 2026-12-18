@@ -24,6 +24,11 @@ nonisolated struct LiveProviderFactory: DeviceProviderFactory {
                 throw ConnectionError.missingCredentials
             }
             return TapoProvider(connection: connection, session: KLAPSession(host: connection.host, email: email, password: password))
+        case .tapoCamera:
+            guard case .cameraAccount(let username, let password, let tpLinkPassword) = try secrets.secret(for: connection.id) else {
+                throw ConnectionError.missingCredentials
+            }
+            return TapoCameraProvider(connection: connection, username: username, password: password, tpLinkPassword: tpLinkPassword)
         case .lgWebOS:
             guard case .tvClientKey(let key) = try secrets.secret(for: connection.id) else {
                 throw ConnectionError.missingCredentials
@@ -61,7 +66,7 @@ nonisolated struct LivePairing: ConnectionPairing {
             .tvClientKey(try await SSAPSession(host: host, clientKey: nil).register(timeout: .seconds(60)))
         case .samsungTizen:
             .tvClientKey(try await SamsungRemoteSession(host: host, token: nil).pair(timeout: .seconds(45)))
-        case .govee, .goveeBluetooth, .tapo:
+        case .govee, .goveeBluetooth, .tapo, .tapoCamera:
             nil
         }
     }

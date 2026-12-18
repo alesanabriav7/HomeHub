@@ -86,6 +86,7 @@ extension ProductType {
         case .plug: "Smart Plug"
         case .tv: "TV"
         case .sensor: "Temperature Sensor"
+        case .camera: "Camera"
         }
     }
 }

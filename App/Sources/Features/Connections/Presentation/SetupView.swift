@@ -304,6 +304,10 @@ private struct PairingGuide {
             title = "Sign In to This Device"
             instruction = "It was set up with another account, so HomeHub can't use its own. Enter the email and password it was set up with: your TP-Link account if you used the Tapo app. They stay in this device's Keychain."
             waiting = "Connecting…"
+        case .tapoCamera:
+            title = "Connecting to the Camera"
+            instruction = "HomeHub signs in with the camera account you created in the Tapo app."
+            waiting = "Connecting…"
         case .goveeBluetooth:
             title = "Connecting over Bluetooth"
             instruction = "Keep this device within about 10 meters of the light. Nothing else is needed — no Wi-Fi setup or Govee account."

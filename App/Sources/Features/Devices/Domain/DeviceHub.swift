@@ -12,12 +12,30 @@ actor DeviceHub {
     private let connections: any ConnectionRepository
     private let devices: any DeviceRepository
     private let factory: any DeviceProviderFactory
-    private var providers: [Connection.ID: any DeviceProvider] = [:]
+    private let hostFinder: (any HostFinding)?
+    private let retryDelay: Duration
+    private var providers: [Connection.ID: (host: String, provider: any DeviceProvider)] = [:]
+    private var lastRelocation: [Connection.ID: ContinuousClock.Instant] = [:]
+    private var pendingRefreshes: Set<Connection.ID> = []
+    private var refreshesInFlight: [Connection.ID: Task<Bool, Never>] = [:]
+    /// Counts commands per connection, so a read that overlapped one doesn't save the state from before it.
+    private var commandsSent: [Connection.ID: Int] = [:]
 
-    init(connections: any ConnectionRepository, devices: any DeviceRepository, factory: any DeviceProviderFactory) {
+    /// A device whose address stopped answering is looked for again at most this often.
+    static let relocationInterval: Duration = .seconds(600)
+
+    init(
+        connections: any ConnectionRepository,
+        devices: any DeviceRepository,
+        factory: any DeviceProviderFactory,
+        hostFinder: (any HostFinding)? = nil,
+        retryDelay: Duration = .seconds(1)
+    ) {
         self.connections = connections
         self.devices = devices
         self.factory = factory
+        self.hostFinder = hostFinder
+        self.retryDelay = retryDelay
     }
 
     /// Returns the connections that failed; their devices stay cached and are marked unreachable.
@@ -36,20 +54,127 @@ actor DeviceHub {
         return failed.sorted { $0.name < $1.name }
     }
 
+    /// Polling, Hue's stream, routines and iCloud can all ask at once; they share one read per connection,
+    /// so a device never sees two sessions racing (Tapo's handshake doesn't survive that).
+    /// The read runs to the end even if the caller goes away, so a half-done refresh never reads as a failure.
     @discardableResult
     func refresh(_ connection: Connection) async -> Bool {
+        if let running = refreshesInFlight[connection.id] { return await running.value }
+        let running = Task { await self.performRefresh(connection) }
+        refreshesInFlight[connection.id] = running
+        let refreshed = await running.value
+        refreshesInFlight[connection.id] = nil
+        return refreshed
+    }
+
+    private func performRefresh(_ connection: Connection) async -> Bool {
         let started = ContinuousClock.now
+        let commandsBefore = commandsSent[connection.id, default: 0]
         do {
-            let fetched = try await provider(for: connection).fetchDevices()
+            let fetched = try await fetchWithRetry(connection)
+            guard commandsSent[connection.id, default: 0] == commandsBefore else {
+                Log.hub.info("Skipped a read of '\(connection.name, privacy: .public)' that overlapped a command; the next one picks it up")
+                return true
+            }
             try await devices.replaceDevices(fetched, forConnection: connection.id)
             Log.hub.info("Refreshed \(connection.kind.rawValue, privacy: .public) '\(connection.name, privacy: .public)' at \(connection.host, privacy: .public): \(fetched.count) devices in \(started.elapsedMilliseconds) ms")
             return true
         } catch {
-            Log.hub.error("Refresh failed for \(connection.kind.rawValue, privacy: .public) '\(connection.name, privacy: .public)' at \(connection.host, privacy: .public) after \(started.elapsedMilliseconds) ms: \(String(describing: error), privacy: .public)")
-            providers[connection.id] = nil
-            try? await devices.markUnreachable(connectionID: connection.id)
+            // A cancelled read says nothing about the device, so its last state stays.
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return false }
+            let issue = DeviceIssue(error)
+            Log.hub.error("Refresh failed for \(connection.kind.rawValue, privacy: .public) '\(connection.name, privacy: .public)' at \(connection.host, privacy: .public) after \(started.elapsedMilliseconds) ms (\(issue.rawValue, privacy: .public)): \(String(describing: error), privacy: .public)")
+            discardProvider(for: connection.id)
+            if issue == .noResponse, await relocate(connection) { return true }
+            try? await devices.markUnreachable(connectionID: connection.id, issue: issue)
             return false
         }
+    }
+
+    /// One more try after a short pause: a light on power-saving Wi-Fi often drops only the first request.
+    private func fetchWithRetry(_ connection: Connection) async throws -> [Device] {
+        do {
+            return try await provider(for: connection).fetchDevices()
+        } catch where DeviceIssue(error) == .noResponse && !(error is CancellationError) {
+            discardProvider(for: connection.id)
+            try await Task.sleep(for: retryDelay)
+            return try await provider(for: connection).fetchDevices()
+        }
+    }
+
+    /// Looks for the device at another address, in case the router gave it a new one.
+    /// It's the same device only if it answers with HomeHub's key or login and with devices already known here.
+    private func relocate(_ connection: Connection) async -> Bool {
+        guard let hostFinder else { return false }
+        if let last = lastRelocation[connection.id], ContinuousClock.now - last < Self.relocationInterval { return false }
+        lastRelocation[connection.id] = .now
+        let known = Set(((try? await devices.all()) ?? []).filter { $0.connectionID == connection.id }.map(\.nativeID))
+        guard !known.isEmpty else { return false }
+        let started = ContinuousClock.now
+        let candidates = await hostFinder.hosts(answeringAs: connection.kind)
+        guard !candidates.isEmpty else { return false }
+        // Another connection's address is a candidate too: two devices can swap addresses. The known devices
+        // decide whether it's this one, and the other connection finds its own device the same way.
+        for host in candidates where host != connection.host {
+            var moved = connection
+            moved.host = host
+            guard let provider = try? factory.makeProvider(for: moved) else { return false }
+            guard let fetched = try? await provider.fetchDevices(), !known.isDisjoint(with: fetched.map(\.nativeID)) else {
+                provider.close()
+                continue
+            }
+            do {
+                try await connections.save(moved)
+                try await devices.replaceDevices(fetched, forConnection: moved.id)
+            } catch {
+                provider.close()
+                return false
+            }
+            discardProvider(for: moved.id)
+            providers[moved.id] = (host, provider)
+            Log.hub.info("\(connection.kind.rawValue, privacy: .public) '\(connection.name, privacy: .public)' moved from \(connection.host, privacy: .public) to \(host, privacy: .public); found in \(started.elapsedMilliseconds) ms")
+            return true
+        }
+        Log.hub.info("\(connection.kind.rawValue, privacy: .public) '\(connection.name, privacy: .public)' isn't at another address either (\(started.elapsedMilliseconds) ms)")
+        return false
+    }
+
+    /// Listens to every connection that pushes its changes, reopening dropped streams, until cancelled.
+    func streamChanges() async {
+        let all = (try? await connections.all()) ?? []
+        await withDiscardingTaskGroup { group in
+            for connection in all {
+                group.addTask { await self.stream(connection.id) }
+            }
+        }
+    }
+
+    private func stream(_ id: Connection.ID) async {
+        var failures = 0
+        while !Task.isCancelled {
+            guard let connection = try? await connections.connection(id: id) else { return }
+            do {
+                guard let provider = try provider(for: connection) as? any ChangeStreaming else { return }
+                try await provider.streamChanges { [weak self] in
+                    Task { await self?.refreshSoon(id) }
+                }
+                failures = 0
+            } catch {
+                if Task.isCancelled { return }
+                failures += 1
+                Log.hub.error("Change stream for '\(connection.name, privacy: .public)' dropped (\(failures)): \(String(describing: error), privacy: .public)")
+            }
+            try? await Task.sleep(for: .seconds(min(60, 1 << min(failures, 6))))
+        }
+    }
+
+    /// Coalesces a burst of pushed changes (a dimmer being dragged) into one refresh.
+    private func refreshSoon(_ id: Connection.ID) async {
+        guard pendingRefreshes.insert(id).inserted else { return }
+        try? await Task.sleep(for: .milliseconds(250))
+        pendingRefreshes.remove(id)
+        guard let connection = try? await connections.connection(id: id) else { return }
+        await refresh(connection)
     }
 
     /// Re-reads the connection a device belongs to, so its state (or a sensor's reading) is current.
@@ -66,6 +191,7 @@ actor DeviceHub {
             throw DeviceHubError.connectionNotFound
         }
         let started = ContinuousClock.now
+        commandsSent[connection.id, default: 0] += 1
         do {
             try await provider(for: connection).send(command, to: device)
         } catch {
@@ -76,14 +202,36 @@ actor DeviceHub {
         try await devices.updateState(command.applied(to: device.state), deviceID: device.id)
     }
 
-    func forget(_ connectionID: Connection.ID) {
-        providers[connectionID] = nil
+    /// Where to play a camera's live video.
+    func liveStream(of device: Device) async throws -> CameraStream {
+        try await camera(of: device).liveStream()
     }
 
+    /// The camera's motion, from a subscription of its own; ends or throws when the camera stops answering.
+    func motionEvents(of device: Device) async throws -> AsyncThrowingStream<Bool, any Error> {
+        try await camera(of: device).motionEvents()
+    }
+
+    private func camera(of device: Device) async throws -> any CameraProviding {
+        guard let connection = try await connections.connection(id: device.connectionID) else { throw DeviceHubError.connectionNotFound }
+        guard let camera = try provider(for: connection) as? any CameraProviding else { throw DeviceHubError.unsupported(.video) }
+        return camera
+    }
+
+    func forget(_ connectionID: Connection.ID) {
+        discardProvider(for: connectionID)
+    }
+
+    /// A cached provider is reused only while the connection's address is the same (it can change by sync or relocation).
     private func provider(for connection: Connection) throws -> any DeviceProvider {
-        if let cached = providers[connection.id] { return cached }
+        if let cached = providers[connection.id], cached.host == connection.host { return cached.provider }
+        discardProvider(for: connection.id)
         let provider = try factory.makeProvider(for: connection)
-        providers[connection.id] = provider
+        providers[connection.id] = (connection.host, provider)
         return provider
+    }
+
+    private func discardProvider(for connectionID: Connection.ID) {
+        providers.removeValue(forKey: connectionID)?.provider.close()
     }
 }

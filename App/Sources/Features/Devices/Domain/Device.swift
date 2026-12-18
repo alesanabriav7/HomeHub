@@ -5,6 +5,7 @@ nonisolated enum DeviceKind: String, Codable, Sendable, CaseIterable {
     case plug
     case tv
     case sensor
+    case camera
 }
 
 nonisolated enum Capability: String, Codable, Hashable, Sendable {
@@ -18,6 +19,11 @@ nonisolated enum Capability: String, Codable, Hashable, Sendable {
     case remote
     case temperature
     case humidity
+    /// Live video.
+    case video
+    case panTilt
+    /// Reports when it sees motion, so routines can start from it.
+    case motion
 }
 
 nonisolated struct MediaSource: Codable, Hashable, Identifiable, Sendable {
@@ -76,6 +82,29 @@ nonisolated struct DeviceState: Codable, Hashable, Sendable {
     var isReachable: Bool = true
     var media: MediaState?
     var climate: ClimateReading?
+    /// Why the device isn't responding; nil while it answers.
+    var issue: DeviceIssue?
+}
+
+/// What stops HomeHub from reaching a device, so the fix shown is the right one.
+nonisolated enum DeviceIssue: String, Codable, Hashable, Sendable {
+    /// Off, out of range, or not on this Wi-Fi.
+    case noResponse
+    /// The key or login isn't on this device (yet): iCloud Keychain may still be syncing it.
+    case missingCredentials
+    /// The device refused the key or login it was given.
+    case credentialsRejected
+}
+
+/// Errors that know which `DeviceIssue` they mean. Any other error reads as no response.
+nonisolated protocol DeviceIssueDescribing: Error {
+    var deviceIssue: DeviceIssue { get }
+}
+
+extension DeviceIssue {
+    nonisolated init(_ error: any Error) {
+        self = (error as? any DeviceIssueDescribing)?.deviceIssue ?? .noResponse
+    }
 }
 
 /// Provider-neutral device. The UI only ever sees this model; adapters translate to and from it.
@@ -126,6 +155,7 @@ nonisolated enum DeviceCommand: Hashable, Sendable {
     case selectInput(String)
     case launchApp(String)
     case press(RemoteKey)
+    case move(PanTiltDirection)
 
     var requiredCapability: Capability {
         switch self {
@@ -137,6 +167,7 @@ nonisolated enum DeviceCommand: Hashable, Sendable {
         case .selectInput: .inputs
         case .launchApp: .apps
         case .press: .remote
+        case .move: .panTilt
         }
     }
 
@@ -160,7 +191,7 @@ nonisolated enum DeviceCommand: Hashable, Sendable {
             state.media?.isMuted = isMuted
         case .selectInput(let id), .launchApp(let id):
             state.media?.currentSourceID = id
-        case .press:
+        case .press, .move:
             break
         }
         return state
@@ -176,7 +207,7 @@ nonisolated struct DeviceInfo: Codable, Hashable, Sendable {
 
 /// What kind of thing a device physically is, for display.
 nonisolated enum ProductType: Sendable {
-    case strip, bulb, floorLamp, lamp, ceiling, spot, light, plug, tv, sensor
+    case strip, bulb, floorLamp, lamp, ceiling, spot, light, plug, tv, sensor, camera
 }
 
 extension Device {
@@ -185,6 +216,7 @@ extension Device {
         case .plug: return .plug
         case .tv: return .tv
         case .sensor: return .sensor
+        case .camera: return .camera
         case .light: break
         }
         if let archetype = info.archetype?.lowercased() {

@@ -5,6 +5,7 @@ nonisolated enum ProviderKind: String, Codable, CaseIterable, Identifiable, Send
     case govee
     case goveeBluetooth
     case tapo
+    case tapoCamera
     case lgWebOS
     case samsungTizen
 
@@ -16,6 +17,7 @@ nonisolated enum ProviderKind: String, Codable, CaseIterable, Identifiable, Send
         case .govee: "Govee"
         case .goveeBluetooth: "Govee Bluetooth"
         case .tapo: "Tapo"
+        case .tapoCamera: "Tapo Camera"
         case .lgWebOS: "LG TV"
         case .samsungTizen: "Samsung TV"
         }
@@ -53,6 +55,9 @@ nonisolated struct Connection: Identifiable, Hashable, Sendable {
 nonisolated enum ConnectionSecret: Codable, Hashable, Sendable {
     case hueApplicationKey(String)
     case tapoAccount(email: String, password: String)
+    /// The camera account from the Tapo app (video, pan and tilt, motion), and optionally the TP-Link password, which the
+    /// camera asks for before it turns privacy mode on or off.
+    case cameraAccount(username: String, password: String, tpLinkPassword: String?)
     /// LG SSAP client key or Samsung remote token, issued after the user accepts the prompt on the TV.
     case tvClientKey(String)
     /// HomeHub's own local API token, which tools on this Mac present to control the home.
@@ -70,4 +75,8 @@ extension ConnectionSecret {
 nonisolated enum ConnectionError: Error, Equatable {
     case missingHost
     case missingCredentials
+}
+
+extension ConnectionError: DeviceIssueDescribing {
+    nonisolated var deviceIssue: DeviceIssue { self == .missingCredentials ? .missingCredentials : .noResponse }
 }

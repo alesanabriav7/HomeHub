@@ -26,6 +26,12 @@ struct HomeView: View {
         var id: String { scene.id }
     }
     @Environment(RoutineHost.self) private var routineHost
+    @Environment(\.scenePhase) private var scenePhase
+
+    private struct StreamKey: Equatable {
+        let isForeground: Bool
+        let connections: [Connection.ID]
+    }
 
     private enum AddFlow: String, Identifiable {
         case guided, manual
@@ -94,9 +100,13 @@ struct HomeView: View {
             .navigationDestination(for: Device.ID.self) { id in
                 let device = viewModel.device(id: id)
                 let connection = device.flatMap(connection(of:))
-                DeviceDetailView(device: device, connection: connection, account: connection.flatMap(account(of:))) { command, device in
-                    await viewModel.send(command, to: device)
-                }
+                DeviceDetailView(
+                    device: device,
+                    connection: connection,
+                    account: connection.flatMap(account(of:)),
+                    send: { command, device in await viewModel.send(command, to: device) },
+                    liveStream: { try await viewModel.liveStream(of: $0) }
+                )
                 .toolbar {
                     if let connection = device.flatMap(connection(of:)) {
                         Menu("Options", systemImage: "ellipsis") {
@@ -119,19 +129,6 @@ struct HomeView: View {
                     .keyboardShortcut("n")
                 Button("Settings", systemImage: "gearshape") { showsSettings = true }
                     .keyboardShortcut(",")
-            }
-            .alert(
-                "Rename Device",
-                isPresented: Binding(get: { deviceToRename != nil }, set: { if !$0 { deviceToRename = nil } }),
-                presenting: deviceToRename
-            ) { device in
-                TextField("Name", text: $newName)
-                    .textInputAutocapitalization(.words)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") { Task { await viewModel.rename(device, to: newName) } }
-                    .keyboardShortcut(.defaultAction)
-            } message: { _ in
-                Text("Leave it empty to use the name from the device.")
             }
             .sheet(item: $sceneEditor) { draft in
                 SceneEditorView(
@@ -198,9 +195,32 @@ struct HomeView: View {
                 Text(viewModel.errorMessage ?? "")
             }
         }
+        // On the stack, not its root, so it shows over a device's detail too, where Rename is in the Options menu.
+        .alert(
+            "Rename Device",
+            isPresented: Binding(get: { deviceToRename != nil }, set: { if !$0 { deviceToRename = nil } }),
+            presenting: deviceToRename
+        ) { device in
+            TextField("Name", text: $newName)
+                .textInputAutocapitalization(.words)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { Task { await viewModel.rename(device, to: newName) } }
+                .keyboardShortcut(.defaultAction)
+        } message: { _ in
+            Text("Leave it empty to use the name from the device.")
+        }
         .task { await viewModel.observe() }
         .task { await viewModel.observeScenes() }
-        .task { await viewModel.refresh() }
+        // Coming back to the foreground restarts it, so Home reads every device again right away.
+        .task(id: scenePhase != .background) {
+            guard scenePhase != .background else { return }
+            await viewModel.keepFresh()
+        }
+        // Restarts when a connection is added or removed, so its stream opens or closes.
+        .task(id: StreamKey(isForeground: scenePhase != .background, connections: viewModel.groups.map(\.id))) {
+            guard scenePhase != .background else { return }
+            await viewModel.streamChanges()
+        }
         .sheet(item: $sensorHub) { hub in
             NavigationStack {
                 TapoSensorPairingView(connection: hub, environment: environment)
@@ -234,7 +254,7 @@ private extension HomeView {
     private func deviceSection(_ kind: DeviceKind) -> some View {
         let devices = viewModel.allDevices.filter { $0.kind == kind }
         if !devices.isEmpty {
-            let setAll: ((Bool) -> Void)? = kind == .plug || kind == .sensor ? nil : { isOn in Task { await viewModel.setPower(isOn, for: devices) } }
+            let setAll: ((Bool) -> Void)? = kind == .plug || kind == .sensor || kind == .camera ? nil : { isOn in Task { await viewModel.setPower(isOn, for: devices) } }
             DeviceSection(
                 title: kind.sectionTitle,
                 devices: devices,
@@ -307,7 +327,8 @@ private struct DeviceSection: View {
     }
 }
 
-/// What's happening right now, in one line, and a reminder that nothing leaves the house.
+/// What's happening right now, in one line, and a reminder that control stays on the home network:
+/// only the setup syncs, end-to-end encrypted through the person's own iCloud.
 private struct HomeSummary: View {
     let devices: [Device]
 
@@ -317,7 +338,7 @@ private struct HomeSummary: View {
                 .font(.body)
                 .foregroundStyle(.primary)
                 .contentTransition(.numericText())
-            Label("Runs on your Wi-Fi · No cloud", systemImage: "lock.shield.fill")
+            Label("Private: runs on your Wi-Fi · No HomeHub cloud", systemImage: "lock.shield.fill")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -658,7 +679,30 @@ extension Device {
             let sources = (state.media?.inputs ?? []) + (state.media?.apps ?? [])
             return sources.first { $0.id == state.media?.currentSourceID }?.name ?? String(localized: "On")
         }
-        return state.isReachable ? nil : String(localized: "No Response")
+        return state.isReachable ? nil : state.issue?.status ?? String(localized: "No Response")
+    }
+}
+
+extension DeviceIssue {
+    /// Short, for a tile or a list row.
+    var status: String {
+        switch self {
+        case .noResponse: String(localized: "No Response")
+        case .missingCredentials: String(localized: "Waiting for Key")
+        case .credentialsRejected: String(localized: "Sign-In Needed")
+        }
+    }
+
+    /// What to do about it, for the device's detail.
+    var advice: String {
+        switch self {
+        case .noResponse:
+            String(localized: "This device isn't responding. Make sure it's powered and on the same Wi-Fi network. HomeHub keeps trying, and finds it again if the router gave it a new address.")
+        case .missingCredentials:
+            String(localized: "This device's key isn't on this device yet. If you set it up on another device, it arrives with iCloud Keychain and HomeHub connects on its own; otherwise remove it and add it again.")
+        case .credentialsRejected:
+            String(localized: "The device turned down HomeHub's key or TP-Link login. Remove it and add it again to pair it anew.")
+        }
     }
 }
 
@@ -669,6 +713,7 @@ extension DeviceKind {
         case .plug: "powerplug"
         case .tv: "tv"
         case .sensor: "thermometer.medium"
+        case .camera: "video"
         }
     }
 }
@@ -680,6 +725,7 @@ extension DeviceKind {
         case .plug: "Plugs"
         case .tv: "TVs"
         case .sensor: "Sensors"
+        case .camera: "Cameras"
         }
     }
 
@@ -687,6 +733,7 @@ extension DeviceKind {
         switch self {
         case .tv: .blue
         case .sensor: .orange
+        case .camera: .green
         case .light, .plug: .yellow
         }
     }
@@ -698,6 +745,7 @@ extension ProviderKind {
         case .hue: "light.beacon.max"
         case .govee, .goveeBluetooth: "light.strip.2"
         case .tapo: "powerplug"
+        case .tapoCamera: "video"
         case .lgWebOS, .samsungTizen: "tv"
         }
     }

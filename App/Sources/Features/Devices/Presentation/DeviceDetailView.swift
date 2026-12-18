@@ -5,11 +5,14 @@ struct DeviceDetailView: View {
     var connection: Connection?
     var account: String?
     let send: (DeviceCommand, Device) async -> Void
+    var liveStream: (Device) async throws -> CameraStream = { _ in throw DeviceHubError.unsupported(.video) }
 
     var body: some View {
         if let device {
             let facts = DeviceFacts(device: device, connection: connection, account: account)
-            if device.kind == .tv {
+            if device.kind == .camera {
+                CameraControls(device: device, facts: facts, send: send, liveStream: liveStream)
+            } else if device.kind == .tv {
                 TVControls(device: device, facts: facts, send: send)
             } else {
                 DeviceControls(device: device, facts: facts, send: send)
@@ -121,7 +124,7 @@ private struct DeviceControls: View {
                 }
 
                 if !device.state.isReachable {
-                    Label("This device isn't responding. Make sure it's powered and on the same Wi-Fi network.", systemImage: "exclamationmark.triangle.fill")
+                    Label((device.state.issue ?? .noResponse).advice, systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -142,7 +145,7 @@ private struct DeviceControls: View {
     }
 
     private var statusText: String {
-        guard device.state.isReachable else { return String(localized: "No Response") }
+        guard device.state.isReachable else { return (device.state.issue ?? .noResponse).status }
         if let climate = device.state.climate { return climate.formatted }
         guard device.state.isOn else { return String(localized: "Off") }
         guard device.capabilities.contains(.brightness) else { return String(localized: "On") }

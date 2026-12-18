@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import HomeHub
 
@@ -60,7 +61,7 @@ struct RoutineScheduleTests {
 struct RoutineRunnerTests {
     private let calendar = RoutineScheduleTests.bogota
 
-    private func makeRunner(factory: ScriptedFactory = ScriptedFactory(), now: Date) async throws -> (RoutineRunner, GRDBRoutineRepository, ScriptedFactory) {
+    private func makeRunner(factory: ScriptedFactory = ScriptedFactory(), now: Date, clock: (@Sendable () -> Date)? = nil) async throws -> (RoutineRunner, GRDBRoutineRepository, ScriptedFactory) {
         let database = try AppDatabase.inMemory()
         let connections = GRDBConnectionRepository(database: database)
         let devices = GRDBDeviceRepository(database: database)
@@ -70,7 +71,7 @@ struct RoutineRunnerTests {
         let hub = DeviceHub(connections: connections, devices: devices, factory: factory)
         let runner = RoutineRunner(
             routines: routines, devices: devices, connections: connections, hub: hub,
-            calendar: calendar, retryDelays: [.zero, .zero], now: { now }
+            calendar: calendar, retryDelays: [.zero, .zero], now: clock ?? { now }
         )
         return (runner, routines, factory)
     }
@@ -158,6 +159,48 @@ struct RoutineRunnerTests {
         routine.weekdays = [2] // Mondays; the 11th is a Friday.
         try await routines.save(routine)
         #expect(await runner.evaluate(["sensor": 29]).isEmpty)
+        #expect(factory.sent.withLock { $0 }.isEmpty)
+    }
+
+    private var lampOnMotion: Routine {
+        let plug = Fixtures.devices.first { $0.name == "Sofa Lamp" }!
+        var routine = Routine.new(name: "Hallway", actions: [RoutineAction(deviceID: plug.id, turnOn: true)])
+        routine.motion = MotionTrigger(cameraID: "camera")
+        return routine
+    }
+
+    @Test func motionRoutinesHaveNoScheduledTimeAndPersist() async throws {
+        let repository = GRDBRoutineRepository(database: try AppDatabase.inMemory())
+        let routine = lampOnMotion
+        #expect(routine.nextFire(after: at(0, 0), calendar: calendar) == nil)
+        #expect(routine.isValid)
+        try await repository.save(routine)
+        #expect(try await repository.all() == [routine])
+        var noCamera = routine
+        noCamera.motion = MotionTrigger(cameraID: "")
+        #expect(!noCamera.isValid)
+    }
+
+    @Test func motionRunsOncePerCooldown() async throws {
+        let clock = Mutex(at(15, 0))
+        let (runner, routines, factory) = try await makeRunner(now: at(15, 0), clock: { clock.withLock { $0 } })
+        try await routines.save(lampOnMotion)
+
+        #expect(await runner.motionStarted(on: "camera").count == 1)
+        clock.withLock { $0 = at(15, 3) }
+        #expect(await runner.motionStarted(on: "camera").isEmpty)
+        #expect(await runner.motionStarted(on: "other camera").isEmpty)
+        clock.withLock { $0 = at(15, 10) }
+        #expect(await runner.motionStarted(on: "camera").count == 1)
+        #expect(factory.sent.withLock { $0 }.count == 2)
+    }
+
+    @Test func motionRoutineWaitsForItsDays() async throws {
+        let (runner, routines, factory) = try await makeRunner(now: at(15, 0))
+        var routine = lampOnMotion
+        routine.weekdays = [2] // Mondays; the 11th is a Friday.
+        try await routines.save(routine)
+        #expect(await runner.motionStarted(on: "camera").isEmpty)
         #expect(factory.sent.withLock { $0 }.isEmpty)
     }
 

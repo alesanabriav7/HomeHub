@@ -14,6 +14,7 @@ nonisolated struct RoutineRecord: Codable, FetchableRecord, PersistableRecord {
     var lastRunAt: Date?
     var lastRunFailures: Int?
     var temperature: TemperatureTrigger?
+    var motion: MotionTrigger?
 
     init(_ routine: Routine) {
         id = routine.id
@@ -26,10 +27,11 @@ nonisolated struct RoutineRecord: Codable, FetchableRecord, PersistableRecord {
         lastRunAt = routine.lastRunAt
         lastRunFailures = routine.lastRunFailures
         temperature = routine.temperature
+        motion = routine.motion
     }
 
     var routine: Routine {
-        Routine(id: id, name: name, isEnabled: isEnabled, hour: hour, minute: minute, weekdays: Set(weekdays), actions: actions, lastRunAt: lastRunAt, lastRunFailures: lastRunFailures, temperature: temperature)
+        Routine(id: id, name: name, isEnabled: isEnabled, hour: hour, minute: minute, weekdays: Set(weekdays), actions: actions, lastRunAt: lastRunAt, lastRunFailures: lastRunFailures, temperature: temperature, motion: motion)
     }
 }
 

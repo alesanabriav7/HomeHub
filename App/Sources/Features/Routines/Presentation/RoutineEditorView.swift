@@ -4,15 +4,17 @@ struct RoutineEditorView: View {
     @State private var routine: Routine
     let devices: [Device]
     var sensors: [Device] = []
+    var cameras: [Device] = []
     let isNew: Bool
     let save: (Routine) -> Void
     let delete: (Routine) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    init(routine: Routine, devices: [Device], sensors: [Device] = [], isNew: Bool, save: @escaping (Routine) -> Void, delete: @escaping (Routine) -> Void) {
+    init(routine: Routine, devices: [Device], sensors: [Device] = [], cameras: [Device] = [], isNew: Bool, save: @escaping (Routine) -> Void, delete: @escaping (Routine) -> Void) {
         _routine = State(initialValue: routine)
         self.devices = devices
         self.sensors = sensors
+        self.cameras = cameras
         self.isNew = isNew
         self.save = save
         self.delete = delete
@@ -33,13 +35,14 @@ struct RoutineEditorView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Name", text: $routine.name, prompt: Text(routine.temperature == nil ? "Evening Lights" : "Office Fan"))
-                    Picker("When", selection: usesTemperature) {
-                        Text("At a Time").tag(false)
-                        Text("Temperature").tag(true)
+                    TextField("Name", text: $routine.name, prompt: Text(namePrompt))
+                    Picker("When", selection: trigger) {
+                        Text("At a Time").tag(TriggerKind.time)
+                        Text("Temperature").tag(TriggerKind.temperature)
+                        Text("Motion").tag(TriggerKind.motion)
                     }
                     .pickerStyle(.segmented)
-                    if routine.temperature == nil {
+                    if trigger.wrappedValue == .time {
                         DatePicker("Time", selection: time, displayedComponents: .hourAndMinute)
                     }
                 }
@@ -68,10 +71,28 @@ struct RoutineEditorView: View {
                         }
                     }
                 }
+                if let motion = Binding($routine.motion) {
+                    Section {
+                        Picker("Camera", selection: motion.cameraID) {
+                            if motion.wrappedValue.cameraID.isEmpty { Text("Choose…").tag("") }
+                            ForEach(cameras) { camera in
+                                Text(camera.name).tag(camera.id)
+                            }
+                        }
+                    } header: {
+                        Text("Motion")
+                    } footer: {
+                        if cameras.isEmpty {
+                            Text("Add a camera first: Add Devices → How to Add → Tapo Cameras.")
+                        } else {
+                            Text("Runs when the camera starts seeing motion, at most once every 5 minutes. The Mac listens to the camera, so keep HomeHub open on it.")
+                        }
+                    }
+                }
                 Section {
                     WeekdayPicker(selection: $routine.weekdays)
                 } header: {
-                    Text(routine.temperature == nil ? "Repeat" : "Active On")
+                    Text(trigger.wrappedValue == .time ? "Repeat" : "Active On")
                 } footer: {
                     if routine.weekdays.isEmpty { Text("Choose at least one day.") }
                 }
@@ -117,11 +138,24 @@ struct RoutineEditorView: View {
         }
     }
 
-    private var usesTemperature: Binding<Bool> {
+    private enum TriggerKind: Hashable {
+        case time, temperature, motion
+    }
+
+    private var namePrompt: String {
+        switch trigger.wrappedValue {
+        case .time: String(localized: "Evening Lights")
+        case .temperature: String(localized: "Office Fan")
+        case .motion: String(localized: "Hallway Light")
+        }
+    }
+
+    private var trigger: Binding<TriggerKind> {
         Binding(
-            get: { routine.temperature != nil },
-            set: { uses in
-                routine.temperature = uses ? TemperatureTrigger(sensorID: sensors.first?.id ?? "", isAbove: true, celsius: 27) : nil
+            get: { routine.motion != nil ? .motion : routine.temperature != nil ? .temperature : .time },
+            set: { kind in
+                routine.temperature = kind == .temperature ? routine.temperature ?? TemperatureTrigger(sensorID: sensors.first?.id ?? "", isAbove: true, celsius: 27) : nil
+                routine.motion = kind == .motion ? routine.motion ?? MotionTrigger(cameraID: cameras.first?.id ?? "") : nil
             }
         )
     }

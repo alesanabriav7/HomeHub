@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Every light, plug and TV in your home in one app, controlled directly over your own Wi-Fi and Bluetooth.</b><br>
-  No accounts. No cloud. No hub to buy. Open source.
+  No accounts. No HomeHub cloud. No hub to buy. Open source.
 </p>
 
 <p align="center">
@@ -50,6 +50,9 @@ Most smart homes end up as a folder of brand apps, each with its own account and
 ### 🔒 Local first, private by design
 HomeHub speaks each brand's own local protocol: Hue's bridge API, Govee's LAN and Bluetooth protocols, Tapo's encrypted local protocol, LG webOS and Samsung Tizen remote control. Commands never leave your home, and keep working when the internet is down or a brand shuts its servers. Device keys live in the Keychain, and logs never contain them.
 
+### ☁️ The same home on every device, through your own iCloud
+Add a device once, on the Mac or the iPhone, and it's on all of them. Connections, device names, scenes and routines sync through your private iCloud database, and device keys through iCloud Keychain, both end-to-end encrypted. There's no HomeHub server. Each device still talks to your lights, plugs and TVs directly on your Wi-Fi. [How it works](#icloud-sync).
+
 ### 🖥️ Your Mac is the hub
 No Apple TV, HomePod or bridge to buy. The Mac app runs your **routines** on time ("lights on at 7:00 on weekdays") or by temperature ("fan plug on above 27 °C") and retries devices that don't answer. It stays awake while a routine is on, and can open at login.
 
@@ -86,6 +89,7 @@ Every brand is one small adapter behind a two-method protocol. Write it, registe
 | Govee | Bluetooth lights | Bluetooth LE, no Wi-Fi needed |
 | TP-Link Tapo | Smart plugs, bulbs and hubs (H100) | Encrypted local protocol (KLAP). Devices HomeHub set up use its own local account; others use your TP-Link email and password. Both stay in the Keychain |
 | TP-Link Tapo | Temperature and humidity sensors (T310, T315) | Read through a Tapo hub; pair new ones from HomeHub |
+| TP-Link Tapo | Cameras that plug in (C211 and similar) | Live video over RTSP; pan, tilt and motion over ONVIF, with the camera account. Privacy mode through the camera's own encrypted API with your TP-Link password (optional) |
 | LG | webOS TVs | Local webOS protocol (accept the prompt on the TV) |
 | Samsung | Tizen TVs and smart monitors | Local remote protocol (accept the prompt on the TV) |
 
@@ -105,6 +109,46 @@ HomeHub sends the device your Wi-Fi and a local account it creates once and keep
 > A device set up this way isn't linked to a TP-Link account, so the Tapo app can't see it. To move it to the Tapo app, reset it and set it up there. If the local account is lost, a reset is the only way back.
 >
 > On iPhone and iPad, joining the setup Wi-Fi automatically needs the Hotspot Configuration capability, which requires a paid Apple Developer team. Without it, join the `Tapo_…` network in Settings → Wi-Fi.
+
+### Tapo cameras
+
+Tested against the protocol, not yet against a real camera: the C211 is the target. Battery cameras (C4xx) don't offer local video and aren't supported.
+
+1. Set the camera up in the Tapo app.
+2. In the Tapo app, open the camera → **Settings → Advanced Settings → Camera Account** and create a username and password.
+3. In HomeHub: **Add Devices → How to Add → Tapo Cameras → Enter IP Address**, choose **Tapo Camera**, and enter the camera's address and that account. Add your TP-Link password too if you want to switch privacy mode from HomeHub.
+
+What you get:
+- **Live video** on the camera's page, played by HomeHub itself (RTSP, H.264), straight from the camera.
+- **Pan and tilt** with the arrows.
+- **Privacy mode.** For HomeHub the camera is "on" while it watches and "off" in privacy mode, so scenes, routines and Siri switch it like a plug: *"Turn off Living Room Camera in HomeHub."*
+- **Motion routines.** **Routines → When → Motion** runs actions when the camera starts seeing motion, at most once every 5 minutes. The Mac listens to the camera, like it reads sensors.
+
+### Away from home
+
+HomeHub has no server and never sends video through a cloud. To see the camera (and control everything else) while traveling, reach your home network through a VPN. HomeHub then works exactly as it does at home:
+
+- **Tailscale** (free for personal use): install it on a Mac that stays at home and turn it into a [subnet router](https://tailscale.com/kb/1019/subnets) for your home network (e.g. `192.168.1.0/24`), then install Tailscale on your iPhone. Or run Tailscale or WireGuard on the router, if it supports it.
+- Keep the VPN on while away. Video uses the camera's main stream (2K), about 2–3 Mbps.
+- Don't open the camera's ports on your router: RTSP and ONVIF aren't meant for the open internet.
+
+## iCloud sync
+
+On by default, in **Settings → iCloud**. Sign in to the same iCloud account on each device.
+
+| Syncs | Stays on each device |
+|---|---|
+| Connections (Hue, Tapo, Govee Wi-Fi, LG, Samsung) | Govee Bluetooth lights: their identifier differs on every device, so each pairs its own |
+| Names you give devices | Device state (on, brightness, °C): each reads it from your network |
+| Scenes and routines | When a routine last ran. Only the Mac runs routines |
+| Device keys, including the Tapo local account, via iCloud Keychain | The Mac's local API token |
+
+- A device added on the Mac shows up on the iPhone within seconds, ready to use, with no passwords to enter again.
+- If two devices change the same thing, the latest change wins. If the same bridge was added on two devices before they synced, the older one is kept everywhere.
+- Turning sync off, signing out or deleting HomeHub's iCloud data never removes your home from the device; it uploads again when sync comes back.
+- Built on Apple's `CKSyncEngine` with a custom zone in the private database (`Core/Sync/`). Payloads are stored as encrypted CloudKit values.
+
+**Building it yourself:** your team needs the iCloud (CloudKit), Push Notifications and Keychain Sharing capabilities, which Xcode adds when it signs with `-allowProvisioningUpdates`. The container is `iCloud.<your bundle ID>`. The portable Mac download doesn't sync.
 
 ## Siri and Shortcuts
 
@@ -332,9 +376,9 @@ Shelly now appears in **Add Device**. Once added, it shows up on Home, in scenes
 ```
 App/Sources/
   App/            composition root (AppEnvironment) and app entry
-  Core/           database (GRDB), Keychain, logging, design system
+  Core/           database (GRDB), Keychain, iCloud sync, logging, design system
   Features/       Devices, Connections (setup), Scenes, Routines, Settings
-  Providers/      one folder per brand: Hue, Govee, Tapo (plugs, bulbs, hubs, sensors, setup), TV (LG, Samsung)
+  Providers/      one folder per brand: Hue, Govee, Tapo (plugs, bulbs, hubs, sensors, setup), TapoCamera (RTSP, ONVIF), TV (LG, Samsung)
 App/Tests/        Swift Testing suites
 scripts/          release build
 ```

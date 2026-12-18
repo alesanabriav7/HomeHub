@@ -3,11 +3,13 @@ import CryptoKit
 import Foundation
 import os
 
-nonisolated enum KLAPError: Error, Equatable {
+nonisolated enum KLAPError: Error, Equatable, DeviceIssueDescribing {
     case handshakeRejected
     case invalidHost
     case status(Int)
     case cipherFailure
+
+    var deviceIssue: DeviceIssue { self == .handshakeRejected ? .credentialsRejected : .noResponse }
 }
 
 /// Key material derived from both seeds and the account hash (KLAP v2, current Tapo firmware).
@@ -82,6 +84,9 @@ actor KLAPSession {
     private let session: URLSession
     private var cipher: KLAPCipher?
     private var cookie: String?
+    /// The handshake under way, which concurrent calls wait for instead of starting their own:
+    /// a second handshake would replace the session cookie the first one still needs.
+    private var handshaking: Task<Void, any Error>?
 
     init(host: String, email: String, password: String) {
         self.init(host: host, accounts: [TapoAccount(email: email, password: password)])
@@ -96,6 +101,11 @@ actor KLAPSession {
         self.session = URLSession(configuration: configuration)
     }
 
+    /// A command already on its way still completes; the session goes once nothing uses it.
+    nonisolated func close() {
+        session.finishTasksAndInvalidate()
+    }
+
     /// Sends one JSON request, re-handshaking once if the session expired.
     func call(_ payload: Data) async throws -> Data {
         do {
@@ -107,12 +117,20 @@ actor KLAPSession {
     }
 
     private func send(_ payload: Data) async throws -> Data {
-        if cipher == nil { try await handshake() }
+        if cipher == nil { try await sharedHandshake() }
         guard var cipher else { throw KLAPError.handshakeRejected }
         let (body, sequence) = try cipher.encrypt(payload)
         self.cipher = cipher
         let data = try await post("/app/request?seq=\(sequence)", body: body)
         return try cipher.decrypt(data, sequence: sequence)
+    }
+
+    private func sharedHandshake() async throws {
+        if let handshaking { return try await handshaking.value }
+        let running = Task { try await self.handshake() }
+        handshaking = running
+        defer { handshaking = nil }
+        try await running.value
     }
 
     private func handshake() async throws {
