@@ -222,6 +222,18 @@ actor DeviceHub {
         discardProvider(for: connectionID)
     }
 
+    /// Drops every cached provider, so the next command or read makes new ones (after the route to the home changed).
+    func forgetAll() {
+        for id in Array(providers.keys) { discardProvider(for: id) }
+    }
+
+    /// Re-reads one connection; false if it's unknown or didn't answer.
+    @discardableResult
+    func refresh(connectionID: Connection.ID) async -> Bool {
+        guard let connection = try? await connections.connection(id: connectionID) else { return false }
+        return await refresh(connection)
+    }
+
     /// A cached provider is reused only while the connection's address is the same (it can change by sync or relocation).
     private func provider(for connection: Connection) throws -> any DeviceProvider {
         if let cached = providers[connection.id], cached.host == connection.host { return cached.provider }

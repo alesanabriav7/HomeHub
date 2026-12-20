@@ -14,6 +14,8 @@ nonisolated struct AppEnvironment: Sendable {
     let scenes: any SceneRepository
     /// Nil where iCloud isn't available (previews, the portable Mac download, builds signed without iCloud).
     var cloudSync: CloudSync? = nil
+    /// iPhone and iPad only: reaches the home through the Mac hub over Tailscale when away.
+    var remoteAccess: RemoteAccessMonitor? = nil
 
     var control: HomeControl { HomeControl(devices: devices, scenes: scenes, hub: hub) }
 
@@ -40,8 +42,25 @@ nonisolated struct AppEnvironment: Sendable {
         #else
         let tvPower: (any TVPowerControlling)? = HomeKitTVPower()
         #endif
-        let factory = LiveProviderFactory(secrets: secrets, goveeTransport: goveeTransport, tvPower: tvPower, goveeBluetooth: goveeBluetooth)
-        let hub = DeviceHub(connections: connections, devices: devices, factory: factory, hostFinder: LocalHostFinder())
+        let localFactory = LiveProviderFactory(secrets: secrets, goveeTransport: goveeTransport, tvPower: tvPower, goveeBluetooth: goveeBluetooth)
+        #if targetEnvironment(macCatalyst)
+        // The Mac is the hub: it always talks to the devices itself.
+        let remoteAccess: RemoteAccessMonitor? = nil
+        let factory: any DeviceProviderFactory = localFactory
+        let hostFinder: any HostFinding = LocalHostFinder()
+        #else
+        let remoteClient = RemoteHubClient()
+        #if DEBUG
+        let forcesAway = ProcessInfo.processInfo.environment["APP_REMOTE_FORCE_AWAY"] == "1"
+        #else
+        let forcesAway = false
+        #endif
+        let monitor = RemoteAccessMonitor(secrets: secrets, client: remoteClient, forcesAway: forcesAway)
+        let remoteAccess: RemoteAccessMonitor? = monitor
+        let factory: any DeviceProviderFactory = RoutingProviderFactory(local: localFactory, monitor: monitor, client: remoteClient)
+        let hostFinder: any HostFinding = RoutingHostFinder(local: LocalHostFinder(), monitor: monitor)
+        #endif
+        let hub = DeviceHub(connections: connections, devices: devices, factory: factory, hostFinder: hostFinder)
         let routines = GRDBRoutineRepository(database: database)
         let cloudSync = containerIdentifier.map { identifier in
             CloudSync(store: SyncStore(database: database), containerIdentifier: identifier) { id in
@@ -61,7 +80,8 @@ nonisolated struct AppEnvironment: Sendable {
             routines: routines,
             routineRunner: RoutineRunner(routines: routines, devices: devices, connections: connections, hub: hub, calendar: .autoupdatingCurrent),
             scenes: GRDBSceneRepository(database: database),
-            cloudSync: cloudSync
+            cloudSync: cloudSync,
+            remoteAccess: remoteAccess
         )
     }
 

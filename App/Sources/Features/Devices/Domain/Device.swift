@@ -108,7 +108,7 @@ extension DeviceIssue {
 }
 
 /// Provider-neutral device. The UI only ever sees this model; adapters translate to and from it.
-nonisolated struct Device: Identifiable, Hashable, Sendable {
+nonisolated struct Device: Identifiable, Codable, Hashable, Sendable {
     let id: String
     let connectionID: Connection.ID
     let nativeID: String
@@ -145,7 +145,7 @@ nonisolated struct Device: Identifiable, Hashable, Sendable {
     }
 }
 
-nonisolated enum DeviceCommand: Hashable, Sendable {
+nonisolated enum DeviceCommand: Codable, Hashable, Sendable {
     case setPower(Bool)
     case setBrightness(Double)
     case setColor(RGBColor)

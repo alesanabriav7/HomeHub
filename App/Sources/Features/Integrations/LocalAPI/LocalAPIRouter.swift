@@ -87,7 +87,7 @@ nonisolated struct LocalAPIRouter: Sendable {
         return host == "localhost" || host == "127.0.0.1" || host == "::1"
     }
 
-    private static func constantTimeEqual(_ a: String, _ b: String) -> Bool {
+    static func constantTimeEqual(_ a: String, _ b: String) -> Bool {
         let a = Array(a.utf8), b = Array(b.utf8)
         guard a.count == b.count else { return false }
         return zip(a, b).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0

@@ -26,6 +26,9 @@ struct HomeView: View {
         var id: String { scene.id }
     }
     @Environment(RoutineHost.self) private var routineHost
+    #if !targetEnvironment(macCatalyst)
+    @Environment(RemoteAccessModel.self) private var remoteAccess: RemoteAccessModel?
+    #endif
     @Environment(\.scenePhase) private var scenePhase
 
     private struct StreamKey: Equatable {
@@ -53,6 +56,11 @@ struct HomeView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 28) {
+                    #if !targetEnvironment(macCatalyst)
+                    if let remoteAccess, !viewModel.isEmpty {
+                        RemoteAccessBanner(model: remoteAccess)
+                    }
+                    #endif
                     if !viewModel.allDevices.isEmpty {
                         HomeSummary(devices: viewModel.allDevices)
                         ScenesRow(
@@ -97,6 +105,11 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("Home")
+            #if !targetEnvironment(macCatalyst)
+            .onChange(of: remoteAccess?.status.problem, initial: true) { _, problem in
+                viewModel.reachabilityProblem = problem
+            }
+            #endif
             .navigationDestination(for: Device.ID.self) { id in
                 let device = viewModel.device(id: id)
                 let connection = device.flatMap(connection(of:))

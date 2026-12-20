@@ -9,6 +9,9 @@ struct HomeHubApp: App {
     @Environment(\.scenePhase) private var scenePhase
     #if targetEnvironment(macCatalyst)
     @State private var integrations: IntegrationsController?
+    @State private var remoteHub: RemoteHubHost?
+    #else
+    @State private var remoteAccess: RemoteAccessModel?
     #endif
 
     init() {
@@ -20,6 +23,9 @@ struct HomeHubApp: App {
             _cloudSync = State(initialValue: CloudSyncController(sync: environment.cloudSync))
             #if targetEnvironment(macCatalyst)
             _integrations = State(initialValue: IntegrationsController(control: control, secrets: environment.secrets))
+            _remoteHub = State(initialValue: RemoteHubHost(devices: environment.devices, hub: environment.hub, secrets: environment.secrets))
+            #else
+            _remoteAccess = State(initialValue: environment.remoteAccess.map { RemoteAccessModel(monitor: $0, hub: environment.hub) })
             #endif
         }
     }
@@ -44,6 +50,8 @@ struct HomeHubApp: App {
                     #if targetEnvironment(macCatalyst)
                     .environment(integrations)
                     .task { await integrations?.applyAPISettings() }
+                    .environment(remoteHub)
+                    .task { await remoteHub?.run() }
                     // This Mac is the hub: it runs routines and stays awake while any is enabled.
                     .task { await environment.routineRunner.run() }
                     .task {
@@ -54,6 +62,12 @@ struct HomeHubApp: App {
                         } catch {
                             Log.routines.error("Watching routines failed: \(String(describing: error), privacy: .public)")
                         }
+                    }
+                    #else
+                    .environment(remoteAccess)
+                    // Checked while in the foreground: on launch, on return, on network changes and every 30 seconds.
+                    .task(id: scenePhase == .active) {
+                        if scenePhase == .active { await remoteAccess?.run() }
                     }
                     #endif
                     #if DEBUG

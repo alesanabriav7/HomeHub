@@ -14,6 +14,8 @@ final class HomeViewModel {
     private(set) var groups: [DeviceGroup] = []
     private(set) var hasLoaded = false
     var errorMessage: String?
+    /// Why the home can't be reached from here right now (away without Tailscale, the Mac asleep…), if it can't.
+    var reachabilityProblem: String?
 
     private let connections: any ConnectionRepository
     private let devices: any DeviceRepository
@@ -168,7 +170,7 @@ final class HomeViewModel {
             }
         } catch {
             Log.home.error("Command failed: \(String(describing: error), privacy: .public)")
-            errorMessage = String(localized: "\(device.name) didn't respond. Try again.")
+            errorMessage = reachabilityProblem ?? String(localized: "\(device.name) didn't respond. Try again.")
         }
     }
 

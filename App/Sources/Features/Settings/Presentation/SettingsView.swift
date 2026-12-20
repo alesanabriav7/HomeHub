@@ -10,6 +10,7 @@ struct SettingsView: View {
         case routines
         #endif
         case integrations
+        case remoteAccess
         case iCloud
         case about
         var id: Self { self }
@@ -23,6 +24,7 @@ struct SettingsView: View {
             case .routines: "Routines"
             #endif
             case .integrations: "Integrations"
+            case .remoteAccess: "Remote Access"
             case .iCloud: "iCloud"
             case .about: "About"
             }
@@ -37,6 +39,7 @@ struct SettingsView: View {
             case .routines: "clock.fill"
             #endif
             case .integrations: "waveform.circle.fill"
+            case .remoteAccess: "network"
             case .iCloud: "icloud.fill"
             case .about: "house.fill"
             }
@@ -51,6 +54,7 @@ struct SettingsView: View {
             case .routines: .blue
             #endif
             case .integrations: .teal
+            case .remoteAccess: .green
             case .iCloud: .cyan
             case .about: .purple
             }
@@ -94,6 +98,7 @@ struct SettingsView: View {
                     case .routines: RoutinesSettingsPage(host: host)
                     #endif
                     case .integrations: IntegrationsPage()
+                    case .remoteAccess: RemoteAccessPage()
                     case .iCloud: CloudSyncPage()
                     case .about: AboutPage()
                     }

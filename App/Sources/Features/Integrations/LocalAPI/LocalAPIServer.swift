@@ -2,25 +2,39 @@ import Foundation
 import Network
 import Synchronization
 
+nonisolated protocol HTTPRequestHandling: Sendable {
+    func handle(_ request: HTTPRequest) async -> HTTPResponse
+}
+
+extension LocalAPIRouter: HTTPRequestHandling {}
+
 /// Serves the local API and MCP over HTTP on this Mac. One request per connection; every request needs the token.
 actor LocalAPIServer {
     nonisolated static let defaultPort: UInt16 = 8723
 
-    private let router: LocalAPIRouter
+    private let router: any HTTPRequestHandling
     private let queue = DispatchQueue(label: "homehub.local-api")
     private var listener: NWListener?
 
-    init(router: LocalAPIRouter) {
+    init(router: any HTTPRequestHandling) {
         self.router = router
     }
 
-    /// Only this Mac can connect unless `allowsNetwork` is on.
-    func start(port: UInt16 = defaultPort, allowsNetwork: Bool) async throws {
+    /// Only this Mac can connect unless `allowsNetwork` is on. With `address`, only connections to that address
+    /// (such as this Mac's Tailscale address) are accepted.
+    func start(port: UInt16 = defaultPort, allowsNetwork: Bool, address: String? = nil) async throws {
         stop()
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
         if !allowsNetwork { parameters.requiredInterfaceType = .loopback }
-        let listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port) ?? 8723)
+        let endpointPort = NWEndpoint.Port(rawValue: port) ?? 8723
+        let listener: NWListener
+        if let address {
+            parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(address), port: endpointPort)
+            listener = try NWListener(using: parameters)
+        } else {
+            listener = try NWListener(using: parameters, on: endpointPort)
+        }
         let router = router
         let queue = queue
         listener.newConnectionHandler = { connection in
@@ -45,7 +59,7 @@ actor LocalAPIServer {
             listener.start(queue: queue)
         }
         self.listener = listener
-        Log.hub.info("Local API listening on port \(port) (\(allowsNetwork ? "network" : "this Mac only", privacy: .public))")
+        Log.hub.info("Local API listening on \(address ?? "*", privacy: .public):\(port) (\(allowsNetwork ? "network" : "this Mac only", privacy: .public))")
     }
 
     func stop() {
@@ -53,7 +67,7 @@ actor LocalAPIServer {
         listener = nil
     }
 
-    private static func serve(_ connection: NWConnection, router: LocalAPIRouter) async {
+    private static func serve(_ connection: NWConnection, router: any HTTPRequestHandling) async {
         let started = ContinuousClock.now
         let response: HTTPResponse
         let request: HTTPRequest? = await withDeadline(.seconds(10), fallback: nil) { try? await readRequest(connection) }

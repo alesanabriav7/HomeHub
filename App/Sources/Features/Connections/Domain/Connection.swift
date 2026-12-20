@@ -62,6 +62,8 @@ nonisolated enum ConnectionSecret: Codable, Hashable, Sendable {
     case tvClientKey(String)
     /// HomeHub's own local API token, which tools on this Mac present to control the home.
     case accessToken(String)
+    /// How the iPhone reaches the Mac hub over Tailscale; published by the Mac.
+    case remoteHub(RemoteHubAccess)
 }
 
 extension ConnectionSecret {
