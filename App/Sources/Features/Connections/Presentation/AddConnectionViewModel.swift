@@ -85,10 +85,9 @@ final class AddConnectionViewModel {
             errorMessage = String(localized: "Press the round link button on the Hue bridge, then tap Pair again within 30 seconds.")
         } catch TVError.rejected, TVError.pairingTimedOut, LocalWebSocketError.timedOut {
             errorMessage = String(localized: "The TV didn't allow HomeHub. Turn the TV on, tap \(kind == .hue ? "Pair" : "Add") again, and choose Allow on the TV screen.")
-        } catch ConnectionError.missingCredentials where kind == .tapoCamera {
-            errorMessage = String(localized: "Enter the camera account you created in the Tapo app: camera → Settings → Advanced Settings → Camera Account.")
-        } catch ONVIFError.unauthorized {
-            errorMessage = String(localized: "The camera turned down this camera account. Check the username and password in the Tapo app: camera → Settings → Advanced Settings → Camera Account.")
+        } catch where kind == .tapoCamera {
+            Log.setup.error("Manual camera add failed: \(String(describing: error), privacy: .public)")
+            errorMessage = CameraSetupMessage.message(for: error, host: host)
         } catch ConnectionError.missingCredentials {
             errorMessage = String(localized: "This device wasn't set up with HomeHub. Enter the TP-Link account it uses.")
         } catch ConnectionError.missingHost {

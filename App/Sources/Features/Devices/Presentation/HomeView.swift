@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct HomeView: View {
+    @AppStorage(HubAppearanceKey.sectionOrder) private var sectionOrder = SectionOrder()
     let environment: AppEnvironment
     @State private var viewModel: HomeViewModel
     @State private var addFlow: AddFlow?
@@ -78,9 +79,11 @@ struct HomeView: View {
                             delete: { scene in Task { await viewModel.delete(scene) } }
                         )
                     }
-                    ForEach(DeviceKind.allCases, id: \.self) { kind in
+                    ForEach(sectionOrder.kinds, id: \.self) { kind in
                         deviceSection(kind)
                     }
+                    .animation(.snappy(duration: 0.35), value: sectionOrder)
+                    .sensoryFeedback(.impact(weight: .medium), trigger: sectionOrder)
                     let waiting = viewModel.groups.filter(\.devices.isEmpty).map(\.connection)
                     if !waiting.isEmpty {
                         WaitingSection(connections: waiting, hubs: tapoHubs, account: account(of:), addSensor: { sensorHub = $0 }) { connectionToRemove = $0 }
@@ -269,12 +272,20 @@ private extension HomeView {
         if !devices.isEmpty {
             let setAll: ((Bool) -> Void)? = kind == .plug || kind == .sensor || kind == .camera ? nil : { isOn in Task { await viewModel.setPower(isOn, for: devices) } }
             DeviceSection(
+                kind: kind,
                 title: kind.sectionTitle,
+                move: { moved, target in sectionOrder.move(moved, to: target) },
+                moveBy: { offset in
+                    let visible = sectionOrder.kinds.filter { kind in viewModel.allDevices.contains { $0.kind == kind } }
+                    guard let index = visible.firstIndex(of: kind), visible.indices.contains(index + offset) else { return }
+                    sectionOrder.move(kind, to: visible[index + offset])
+                },
                 devices: devices,
                 setAll: setAll,
                 hubs: kind == .sensor ? tapoHubs : [],
                 addSensor: { sensorHub = $0 },
                 connection: connection(of:),
+                liveStream: { try await viewModel.liveStream(of: $0) },
                 toggle: { device in Task { await viewModel.send(.setPower(!device.isOnForDisplay), to: device) } },
                 rename: { startRenaming($0) },
                 remove: { connectionToRemove = $0 }
@@ -293,17 +304,24 @@ private extension HomeView {
 
 /// Grouped by what things are, like Apple Home's categories; bridges stay an implementation detail.
 private struct DeviceSection: View {
+    let kind: DeviceKind
     let title: LocalizedStringKey
+    let move: (DeviceKind, DeviceKind) -> Void
+    let moveBy: (Int) -> Void
     let devices: [Device]
     let setAll: ((Bool) -> Void)?
     var hubs: [Connection] = []
     var addSensor: (Connection) -> Void = { _ in }
     let connection: (Device) -> Connection?
+    let liveStream: (Device) async throws -> CameraStream
     let toggle: (Device) -> Void
     let rename: (Device) -> Void
     let remove: (Connection) -> Void
 
     @ScaledMetric(relativeTo: .subheadline) private var tileWidth: CGFloat = 160
+    @AppStorage(HubAppearanceKey.tileSpans) private var tileSpans = TileSpans()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isDropTarget = false
 
     private var anyOn: Bool { devices.contains { $0.isOnForDisplay && $0.canControl } }
 
@@ -322,10 +340,31 @@ private struct DeviceSection: View {
                 AddSensorButton(hubs: hubs, addSensor: addSensor)
                     .font(.subheadline.weight(.medium))
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: min(tileWidth, 340)), spacing: 12)], spacing: 12) {
+            // Drag a section by its title and drop it on another to reorder Home.
+            .contentShape(.rect)
+            .draggable(kind.rawValue) {
+                Label(title, systemImage: kind.systemImage)
+                    .font(.headline)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.regularMaterial, in: .capsule)
+            }
+            .accessibilityAction(named: Text("Move Up")) { moveBy(-1) }
+            .accessibilityAction(named: Text("Move Down")) { moveBy(1) }
+            TileGrid(minimumColumnWidth: min(tileWidth, 340)) {
                 ForEach(devices) { device in
-                    DeviceTile(device: device) { toggle(device) }
+                    tile(for: device)
+                        .tileSpan(tileSpans[device])
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
                         .contextMenu {
+                            // Touch and hold (or right-click) shows the sizes as a row of icons on top, like Apple Home.
+                            Section("Size") {
+                                Picker("Size", selection: $tileSpans[device]) {
+                                    Label("Small", systemImage: "square").tag(TileSpan.small)
+                                    Label("Wide", systemImage: "rectangle").tag(TileSpan.wide)
+                                }
+                                .pickerStyle(.palette)
+                            }
                             if device.canControl && device.capabilities.contains(.power) {
                                 Button(device.isOnForDisplay ? "Turn Off" : "Turn On", systemImage: "power") { toggle(device) }
                             }
@@ -336,6 +375,32 @@ private struct DeviceSection: View {
                         }
                 }
             }
+            .animation(.snappy(duration: 0.35), value: tileSpans)
+            .animation(.snappy(duration: 0.35), value: devices.map(\.id))
+            .sensoryFeedback(.selection, trigger: devices.map { tileSpans[$0] })
+        }
+        .padding(8)
+        .background {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(.tint, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                .background(.tint.opacity(0.06), in: .rect(cornerRadius: 28, style: .continuous))
+                .opacity(isDropTarget ? 1 : 0)
+        }
+        .padding(-8)
+        .animation(.snappy(duration: 0.2), value: isDropTarget)
+        .dropDestination(for: String.self) { items, _ in
+            guard let moved = items.first.flatMap(DeviceKind.init(rawValue:)), moved != kind else { return false }
+            move(moved, kind)
+            return true
+        } isTargeted: { isDropTarget = $0 }
+    }
+
+    @ViewBuilder
+    private func tile(for device: Device) -> some View {
+        if device.kind == .camera {
+            CameraTile(device: device, liveStream: liveStream)
+        } else {
+            DeviceTile(device: device) { toggle(device) }
         }
     }
 }
@@ -599,14 +664,24 @@ private struct DeviceTile: View {
     let device: Device
     let toggle: () -> Void
     @State private var taps = 0
+    /// What a tap asked for, shown at once; cleared when the device confirms it, or after a few seconds if it never does.
+    @State private var pendingOn: Bool?
     @ScaledMetric(relativeTo: .title3) private var iconSize: CGFloat = 44
 
-    private var isOn: Bool { device.isOnForDisplay && device.state.isReachable }
+    private var shownOn: Bool { pendingOn ?? device.isOnForDisplay }
+    private var isOn: Bool { shownOn && device.state.isReachable }
+    /// A lit tile glows in the device's color, brighter as the light gets brighter.
+    private var glow: Double { isOn ? 0.35 + 0.65 * (device.state.brightness ?? 1) : 0 }
 
     var body: some View {
         ZStack(alignment: .leading) {
             NavigationLink(value: device.id) {
                 HubCardFill(isRecessed: !isOn)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(RadialGradient(colors: [tint.opacity(0.3), tint.opacity(0)], center: .leading, startRadius: 0, endRadius: 240))
+                            .opacity(glow)
+                    }
             }
             .buttonStyle(TilePressStyle())
             .accessibilityLabel(Text("\(device.name), \(statusText)"))
@@ -615,6 +690,8 @@ private struct DeviceTile: View {
             HStack(spacing: 10) {
                 Button {
                     taps += 1
+                    let target = !shownOn
+                    withAnimation(.snappy(duration: 0.3)) { pendingOn = target }
                     toggle()
                 } label: {
                     Image(systemName: device.kind.systemImage)
@@ -624,11 +701,12 @@ private struct DeviceTile: View {
                         .frame(width: iconSize, height: iconSize)
                         .background(Circle().fill(isOn ? AnyShapeStyle(tint.opacity(0.18)) : AnyShapeStyle(.fill.secondary)))
                         .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce, value: taps)
                 }
                 .buttonStyle(.plain)
                 .disabled(!device.canControl || !device.capabilities.contains(.power))
-                .accessibilityLabel(Text(device.isOnForDisplay ? "Turn Off \(device.name)" : "Turn On \(device.name)"))
-                .sensoryFeedback(.impact(weight: .light), trigger: taps)
+                .accessibilityLabel(Text(shownOn ? "Turn Off \(device.name)" : "Turn On \(device.name)"))
+                .sensoryFeedback(trigger: taps) { _, _ in .impact(weight: shownOn ? .medium : .light) }
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(device.name)
@@ -640,9 +718,11 @@ private struct DeviceTile: View {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)
                                 .imageScale(.small)
+                                .transition(.scale.combined(with: .opacity))
                         }
                         Text(statusText)
                             .lineLimit(1)
+                            .contentTransition(.numericText())
                     }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -653,6 +733,13 @@ private struct DeviceTile: View {
             .padding(.horizontal, 12)
         }
         .frame(minHeight: 68)
+        .animation(.smooth(duration: 0.35), value: device.state)
+        .onChange(of: device.state.isOn) { pendingOn = nil }
+        .task(id: pendingOn) {
+            guard pendingOn != nil else { return }
+            try? await Task.sleep(for: .seconds(4))
+            withAnimation(.snappy) { pendingOn = nil }
+        }
     }
 
     private var tint: Color {
@@ -661,14 +748,14 @@ private struct DeviceTile: View {
 
     private var statusText: String {
         if let status = device.status { return status }
-        if device.state.isOn, let brightness = device.state.brightness {
+        if shownOn, let brightness = device.state.brightness {
             return brightness.formatted(.percent.precision(.fractionLength(0)))
         }
-        return device.state.isOn ? String(localized: "On") : String(localized: "Off")
+        return shownOn ? String(localized: "On") : String(localized: "Off")
     }
 }
 
-private struct TilePressStyle: ButtonStyle {
+struct TilePressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.97 : 1)

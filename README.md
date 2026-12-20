@@ -31,6 +31,15 @@
   <img src="docs/images/ipad-settings.png" width="290" alt="HomeHub on iPad: Settings with light and dark themes">
 </p>
 
+## What's new
+
+- **Tapo cameras, live on Home.** The C211 and other plug-in Tapo cameras show live video right on Home, with a breathing **LIVE** badge; tap for pan, tilt and privacy mode. Tested with a real C211.
+- **Cameras set up like everything else.** The Wi-Fi scan finds Tapo cameras, and setup asks for the camera account with the exact steps in the Tapo app. If the account isn't created yet, HomeHub says so instead of a generic error. [How to add one](#tapo-cameras).
+- **Resize any card.** Touch and hold a card (right-click on Mac) and pick **Small** or **Wide** from the row on top of the menu. Cameras start wide. Every section shares one grid, so edges line up.
+- **Reorder Home.** Drag a section by its title (Lights, TVs, Cameras…) and drop it on another. VoiceOver gets Move Up and Move Down.
+- **Feels instant.** A card switches the moment you tap it and settles back if the device doesn't answer. Lit cards glow in the light's color, brighter as it gets brighter. Native haptics and short, Reduce Motion-aware animations.
+- **Away from home through your Mac.** On iPhone and iPad away from your Wi-Fi, HomeHub reaches the Mac hub over Tailscale, set up through iCloud Keychain with nothing to pair. A banner on Home says when the home can't be reached and how to fix it.
+
 ## Why HomeHub
 
 Most smart homes end up as a folder of brand apps, each with its own account and cloud. Apple Home and Google Home tie them together only for devices that support their standards, or by routing your commands through each brand's servers. HomeHub talks to each device directly.
@@ -112,14 +121,17 @@ HomeHub sends the device your Wi-Fi and a local account it creates once and keep
 
 ### Tapo cameras
 
-Tested against the protocol, not yet against a real camera: the C211 is the target. Battery cameras (C4xx) don't offer local video and aren't supported.
+Live video is tested on a real C211. Battery cameras (C4xx) don't offer local video and aren't supported.
 
 1. Set the camera up in the Tapo app.
 2. In the Tapo app, open the camera → **Settings → Advanced Settings → Camera Account** and create a username and password.
-3. In HomeHub: **Add Devices → How to Add → Tapo Cameras → Enter IP Address**, choose **Tapo Camera**, and enter the camera's address and that account. Add your TP-Link password too if you want to switch privacy mode from HomeHub.
+3. In the Tapo app, go to **Me → Tapo Lab** and turn on **Third-Party Compatibility**.
+4. In HomeHub: **Add Devices**. The camera shows up in **Found on Your Wi-Fi**; choose it and enter that username and password. Add your TP-Link password too if you want to switch privacy mode from HomeHub.
+
+Until the camera account exists, the camera keeps its video and control ports shut; HomeHub still finds it and tells you which step is missing. If it isn't found, **Add Manually** with **Tapo Camera** and its address (Tapo app → camera → **Settings → Device Info**) works too.
 
 What you get:
-- **Live video** on the camera's page, played by HomeHub itself (RTSP, H.264), straight from the camera.
+- **Live video** on Home and on the camera's page, played by HomeHub itself (RTSP, H.264), straight from the camera.
 - **Pan and tilt** with the arrows.
 - **Privacy mode.** For HomeHub the camera is "on" while it watches and "off" in privacy mode, so scenes, routines and Siri switch it like a plug: *"Turn off Living Room Camera in HomeHub."*
 - **Motion routines.** **Routines → When → Motion** runs actions when the camera starts seeing motion, at most once every 5 minutes. The Mac listens to the camera, like it reads sensors.

@@ -24,7 +24,7 @@ enum AddGuide: String, CaseIterable, Identifiable {
         case .goveeWiFi: "Turn on LAN Control first"
         case .goveeBluetooth: "Nearby, no Wi-Fi needed"
         case .tapo: "New, reset, or already in the Tapo app"
-        case .camera: "Set up in the Tapo app first"
+        case .camera: "Create a camera account in the Tapo app first"
         case .tv: "Turn the TV on first"
         case .sensor: "Paired with a Tapo hub"
         }
@@ -55,8 +55,8 @@ enum AddGuide: String, CaseIterable, Identifiable {
             [
                 "Set up the camera in the Tapo app and connect it to your Wi-Fi.",
                 "In the Tapo app, open the camera, then Settings → Advanced Settings → Camera Account, and create a username and password.",
-                "Tap Enter IP Address, choose Tapo Camera, and enter the camera's IP address (Settings → Device Info in the Tapo app) and that account.",
-                "Optional: also enter your TP-Link password, so HomeHub can turn privacy mode on and off.",
+                "In the Tapo app, go to Me → Tapo Lab and turn on Third-Party Compatibility.",
+                "Tap Search Again, choose the camera, and enter that username and password.",
             ]
         case .tv:
             ["Turn the TV on and connect it to the same Wi-Fi.", "Tap Search Again. When a message appears on the TV, choose Allow with the remote."]
@@ -134,9 +134,7 @@ struct AddGuideView: View {
             }
         case .goveeBluetooth:
             PrimaryButton(title: "Search Again", action: search)
-        case .camera:
-            PrimaryButton(title: "Enter IP Address", action: addManually)
-        case .hue, .goveeWiFi, .tv:
+        case .hue, .goveeWiFi, .tv, .camera:
             PrimaryButton(title: "Search Again", action: search)
             secondary("Enter IP Address", action: addManually)
         }

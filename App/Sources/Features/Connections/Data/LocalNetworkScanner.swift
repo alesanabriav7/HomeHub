@@ -3,7 +3,7 @@ import Foundation
 import os
 import Synchronization
 
-/// Combines Bonjour (Hue) with a unicast sweep of the Wi-Fi subnet (Hue, Tapo, Govee).
+/// Combines Bonjour (Hue) with a unicast sweep of the Wi-Fi subnet (Hue, Tapo plugs and cameras, Govee).
 /// Unicast only, so it works without Apple's multicast entitlement. Triggers the Local Network permission prompt.
 nonisolated struct LocalNetworkScanner: LocalDeviceScanning {
     let hueBonjour: BonjourHueDiscovery
@@ -84,7 +84,8 @@ nonisolated struct LocalNetworkScanner: LocalDeviceScanning {
                     async let hue = HueProbe.probe(host: host, session: session)
                     async let lg = LGProbe.probe(host: host, session: session, trust: trust)
                     async let samsung = SamsungProbe.probe(host: host, session: session)
-                    return [await tapo, await hue, await lg, await samsung].compactMap { $0 }
+                    async let camera = TapoCameraProbe.probe(host: host, session: session)
+                    return [await tapo, await hue, await lg, await samsung, await camera].compactMap { $0 }
                 }
             }
             for _ in 0..<maxConcurrentProbes { enqueue() }

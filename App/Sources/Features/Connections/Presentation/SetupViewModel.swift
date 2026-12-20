@@ -29,6 +29,11 @@ final class SetupViewModel {
     private(set) var outcomes: [DiscoveredDevice.ID: Outcome] = [:]
     var email = ""
     var password = ""
+    var cameraUsername = ""
+    var cameraPassword = ""
+    var tpLinkPassword = ""
+    /// Why the camera turned the account down, shown on the account form so it can be fixed in place.
+    private(set) var accountError: String?
 
     private let setup: ConnectionSetup
     private let scanner: any LocalDeviceScanning
@@ -82,12 +87,19 @@ final class SetupViewModel {
         let deadline = ContinuousClock.now + buttonWindow
         while !Task.isCancelled {
             do {
-                try await setup.add(kind: device.kind, name: device.name, host: device.host, tapoEmail: email, tapoPassword: password)
+                let camera = ConnectionSetup.CameraLogin(username: cameraUsername, password: cameraPassword, tpLinkPassword: tpLinkPassword)
+                try await setup.add(kind: device.kind, name: device.name, host: device.host, tapoEmail: email, tapoPassword: password, camera: camera)
+                accountError = nil
                 outcomes[device.id] = .added
                 Log.setup.info("Setup: added \(device.kind.rawValue, privacy: .public) '\(device.name, privacy: .public)'")
                 await advance()
                 return
             } catch ConnectionError.missingCredentials {
+                status = .needsAccount
+                return
+            } catch where device.kind == .tapoCamera {
+                Log.setup.error("Setup: camera '\(device.name, privacy: .public)' failed: \(String(describing: error), privacy: .public)")
+                accountError = CameraSetupMessage.message(for: error, host: device.host)
                 status = .needsAccount
                 return
             } catch HuePairingError.linkButtonNotPressed where ContinuousClock.now < deadline {
@@ -108,6 +120,7 @@ final class SetupViewModel {
     }
 
     private func advance() async {
+        accountError = nil
         position += 1
         await pairCurrent()
     }
@@ -122,6 +135,23 @@ final class SetupViewModel {
             String(localized: "No answer from the TV. Make sure it's on, then try again.")
         default:
             String(localized: "Couldn't reach \(device.name). Make sure it's on and connected to your Wi-Fi.")
+        }
+    }
+}
+
+/// What to tell someone whose camera didn't accept the setup, pointing at the exact place in the Tapo app.
+nonisolated enum CameraSetupMessage {
+    static func message(for error: any Error, host: String) -> String {
+        switch error {
+        case ConnectionError.missingCredentials:
+            String(localized: "Enter the camera account you created in the Tapo app: camera → Settings → Advanced Settings → Camera Account.")
+        case ONVIFError.unauthorized:
+            String(localized: "The camera turned down this username or password. Check them in the Tapo app: camera → Settings → Advanced Settings → Camera Account.")
+        case let error as URLError where error.code == .cannotConnectToHost:
+            // The camera answers, but keeps its video and control ports shut until a camera account exists.
+            String(localized: "The camera isn't sharing video yet. In the Tapo app, create the camera account (camera → Settings → Advanced Settings → Camera Account) and turn on Me → Tapo Lab → Third-Party Compatibility.")
+        default:
+            String(localized: "Couldn't reach the camera at \(host). Make sure it's on and connected to your Wi-Fi.")
         }
     }
 }

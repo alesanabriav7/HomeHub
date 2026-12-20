@@ -40,6 +40,7 @@ struct SetupTests {
     static let lg = DiscoveredDevice(kind: .lgWebOS, host: "192.168.1.40", name: "LG TV")
     static let tapo = DiscoveredDevice(kind: .tapo, host: "192.168.1.31", name: "Tapo Plug")
     static let govee = DiscoveredDevice(kind: .govee, host: "192.168.1.21", name: "Govee Strip")
+    static let camera = DiscoveredDevice(kind: .tapoCamera, host: "192.168.1.60", name: "Tapo Camera 192.168.1.60")
 
     let connections: GRDBConnectionRepository
     let secrets = InMemorySecretStore()
@@ -51,9 +52,16 @@ struct SetupTests {
         hub = DeviceHub(connections: connections, devices: GRDBDeviceRepository(database: database), factory: ScriptedFactory())
     }
 
-    func model(found: [DiscoveredDevice], pairing: ScriptedPairing = ScriptedPairing(), buttonWindow: Duration = .seconds(60), tapoHasLocalAccount: Bool = false) -> SetupViewModel {
+    func model(
+        found: [DiscoveredDevice],
+        pairing: ScriptedPairing = ScriptedPairing(),
+        buttonWindow: Duration = .seconds(60),
+        tapoHasLocalAccount: Bool = false,
+        cameraAccepts: @escaping @Sendable (Connection, ConnectionSecret) async throws -> Void = { _, _ in }
+    ) -> SetupViewModel {
         var setup = ConnectionSetup(connections: connections, secrets: secrets, hub: hub, pairing: pairing)
         setup.tapoAccepts = { account, _ in account.email == "homehub@local" && tapoHasLocalAccount }
+        setup.cameraAccepts = cameraAccepts
         return SetupViewModel(setup: setup, scanner: ListScanner(devices: found), buttonWindow: buttonWindow, pollInterval: .zero)
     }
 
@@ -149,6 +157,39 @@ struct SetupTests {
         #expect(setup.stage == .finished)
         let tapo = try #require(try await connections.all().first)
         #expect(try secrets.secret(for: tapo.id) == .tapoAccount(email: "homehub@local", password: try TapoAccount.local(in: secrets).password))
+    }
+
+    @Test func cameraAsksForItsCameraAccountThenSavesIt() async throws {
+        let setup = model(found: [Self.camera])
+        await setup.search()
+
+        await setup.startPairing()
+        #expect(setup.status == .needsAccount)
+        #expect(setup.accountError == nil)
+
+        setup.cameraUsername = "homehub"
+        setup.cameraPassword = "secret"
+        setup.tpLinkPassword = "tplink"
+        await setup.pairCurrent()
+
+        #expect(setup.stage == .finished)
+        let camera = try #require(try await connections.all().first)
+        #expect(try secrets.secret(for: camera.id) == .cameraAccount(username: "homehub", password: "secret", tpLinkPassword: "tplink"))
+    }
+
+    @Test func cameraWithoutACameraAccountKeepsTheFormAndSaysWhereToCreateIt() async throws {
+        let setup = model(found: [Self.camera], cameraAccepts: { _, _ in throw URLError(.cannotConnectToHost) })
+        await setup.search()
+        await setup.startPairing()
+        setup.cameraUsername = "homehub"
+        setup.cameraPassword = "secret"
+
+        await setup.pairCurrent()
+
+        #expect(setup.status == .needsAccount)
+        #expect(setup.accountError == CameraSetupMessage.message(for: URLError(.cannotConnectToHost), host: Self.camera.host))
+        #expect(setup.accountError?.contains("Third-Party Compatibility") == true)
+        #expect(try await connections.all().isEmpty)
     }
 
     @Test func unselectedDevicesAreLeftOut() async throws {

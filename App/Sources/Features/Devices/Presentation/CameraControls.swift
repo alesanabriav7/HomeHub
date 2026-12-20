@@ -89,6 +89,113 @@ struct CameraControls: View {
     }
 }
 
+/// A camera on Home: its live video with the name on top, like Apple Home's camera tiles. Tapping opens its controls.
+/// The stream stops when the tile leaves the screen, so opening the camera never holds two streams.
+struct CameraTile: View {
+    let device: Device
+    let liveStream: (Device) async throws -> CameraStream
+    @State private var stream: CameraStream?
+    @State private var streamUnavailable = false
+
+    private var isWatching: Bool { device.state.isOn && device.state.isReachable }
+
+    var body: some View {
+        NavigationLink(value: device.id) {
+            preview
+                .allowsHitTesting(false)
+                .overlay(alignment: .bottom) {
+                    // Keeps the name readable over bright video and the camera's own watermark.
+                    LinearGradient(colors: [.black.opacity(0), .black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 72)
+                }
+                .overlay(alignment: .bottomLeading) { caption }
+                .overlay(alignment: .topTrailing) {
+                    if isWatching && stream != nil {
+                        LiveBadge()
+                            .padding(10)
+                            .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                    }
+                }
+                .clipShape(.rect(cornerRadius: 20, style: .continuous))
+                .animation(.smooth(duration: 0.4), value: stream)
+                .animation(.smooth(duration: 0.4), value: isWatching)
+                .contentShape(.rect(cornerRadius: 20, style: .continuous))
+        }
+        .buttonStyle(TilePressStyle())
+        .accessibilityLabel(Text("\(device.name), \(statusText)"))
+        .accessibilityHint(Text("Shows controls"))
+        .task(id: isWatching) {
+            guard isWatching else { stream = nil; return }
+            stream = try? await liveStream(device)
+            streamUnavailable = stream == nil
+        }
+    }
+
+    @ViewBuilder
+    private var preview: some View {
+        if isWatching, let stream {
+            LiveVideoView(stream: stream)
+                .id(stream)
+                .transition(.opacity)
+        } else {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(.black)
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .overlay {
+                    if isWatching && !streamUnavailable {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: device.state.isReachable ? (device.state.isOn ? "video.slash" : "eye.slash") : "exclamationmark.triangle.fill")
+                            .font(.title2)
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                }
+        }
+    }
+
+    private var caption: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(device.name)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            if !isWatching || streamUnavailable {
+                Text(statusText)
+                    .font(.footnote)
+                    .lineLimit(1)
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+        }
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.6), radius: 4)
+        .padding(12)
+    }
+
+    private var statusText: String {
+        if !device.state.isReachable { return (device.state.issue ?? .noResponse).advice }
+        if !device.state.isOn { return String(localized: "Privacy Mode") }
+        return streamUnavailable ? String(localized: "Video Unavailable") : String(localized: "Live")
+    }
+}
+
+/// A red dot that breathes next to "LIVE", like a camera recording.
+private struct LiveBadge: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "circle.fill")
+                .font(.system(size: 7))
+                .foregroundStyle(.red)
+                .symbolEffect(.pulse, options: .repeating)
+            Text("LIVE")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(.black.opacity(0.45), in: .capsule)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Four arrows around a circle, like a camera app's pan and tilt control. Each tap moves one step.
 private struct PanTiltPad: View {
     let move: (PanTiltDirection) -> Void

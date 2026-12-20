@@ -95,6 +95,8 @@ enum HubAppearanceKey {
     static let tintCards = "appearance.tintCards"
     static let lightTheme = "appearance.lightTheme"
     static let darkTheme = "appearance.darkTheme"
+    static let tileSpans = "appearance.tileSpans"   // JSON: device ID → columns
+    static let sectionOrder = "appearance.sectionOrder" // device kinds, comma-separated
 }
 
 /// Applied once at the root: chosen color scheme and the active theme's accent.

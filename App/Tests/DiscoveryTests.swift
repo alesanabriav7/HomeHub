@@ -22,6 +22,14 @@ struct DiscoveryTests {
         #expect(!TapoProbe.isKLAPHandshake(status: 404, body: Data(count: 48)))
     }
 
+    @Test func tapoCameraFingerprintIsItsLoginChallenge() {
+        // A C211's real reply to an unsigned login.
+        let c211 = #"{"error_code":-40413,"result":{"data":{"code":-40101,"time":0,"max_time":10,"encrypt_type":["3"],"nonce":"2EE4BEDDAA48C0F3","device_confirm":"DE8D"}}}"#
+        #expect(TapoCameraProbe.isCameraChallenge(Data(c211.utf8)))
+        #expect(!TapoCameraProbe.isCameraChallenge(Data(#"{"error_code":0,"result":{}}"#.utf8)))
+        #expect(!TapoCameraProbe.isCameraChallenge(Data("<html></html>".utf8)))
+    }
+
     @Test func hueFingerprintNeedsABridgeID() {
         #expect(HueProbe.config(from: Data(#"{"name":"Hue Bridge","bridgeid":"001788FFFE123456"}"#.utf8)) == "Hue Bridge")
         #expect(HueProbe.config(from: Data(#"{"name":"Router"}"#.utf8)) == nil)

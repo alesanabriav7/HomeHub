@@ -132,3 +132,48 @@ struct CameraConnectionTests {
         #expect(try setup.secrets.secret(for: saved.id) == .cameraAccount(username: "cam", password: "pass", tpLinkPassword: nil))
     }
 }
+
+struct TileGridTests {
+    @Test func wideTilesCoverTwoColumnsAndWrapWhenOnlyOneIsLeft() {
+        // 5 columns of 100 with 10 between.
+        let grid = TileGridMetrics(width: 540, minimumColumnWidth: 100, spacing: 10)
+        #expect(grid.columns == 5)
+
+        let frames = grid.frames(spans: [1, 2, 1, 2, 1]) { index, _ in index == 1 ? 50 : 20 }
+
+        #expect(frames.map(\.minX) == [0, 110, 330, 0, 220])
+        #expect(frames.map(\.width) == [100, 210, 100, 210, 100])
+        #expect(frames.map(\.minY) == [0, 0, 0, 60, 60])
+    }
+
+    @Test func aWideTileFitsANarrowScreenAsOneColumn() {
+        let grid = TileGridMetrics(width: 150, minimumColumnWidth: 100, spacing: 10)
+        #expect(grid.frames(spans: [2]) { _, _ in 20 } == [CGRect(x: 0, y: 0, width: 150, height: 20)])
+    }
+
+    @Test func camerasStartWideAndOtherTilesSmall() {
+        let camera = Device(connectionID: "c", nativeID: "1", name: "Camera", kind: .camera, capabilities: [.video], state: DeviceState(isOn: true))
+        let light = Device(connectionID: "h", nativeID: "2", name: "Lamp", kind: .light, capabilities: [.power], state: DeviceState(isOn: true))
+        var spans = TileSpans()
+        #expect(spans[camera] == .wide)
+        #expect(spans[light] == .small)
+
+        spans[camera] = .small
+        #expect(TileSpans(rawValue: spans.rawValue)?[camera] == .small)
+    }
+}
+
+struct SectionOrderTests {
+    @Test func movingASectionPutsItWhereTheTargetWas() {
+        var order = SectionOrder(kinds: [.light, .plug, .tv, .sensor, .camera])
+        order.move(.camera, to: .light)
+        #expect(order.kinds == [.camera, .light, .plug, .tv, .sensor])
+        order.move(.light, to: .tv)
+        #expect(order.kinds == [.camera, .plug, .tv, .light, .sensor])
+    }
+
+    @Test func savedOrderKeepsKindsItDoesNotKnowAtTheEnd() {
+        #expect(SectionOrder(rawValue: "camera,tv,bogus")?.kinds == [.camera, .tv, .light, .plug, .sensor])
+        #expect(SectionOrder(rawValue: SectionOrder(kinds: [.sensor]).rawValue)?.kinds.first == .sensor)
+    }
+}

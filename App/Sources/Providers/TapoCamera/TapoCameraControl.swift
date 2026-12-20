@@ -242,3 +242,23 @@ nonisolated enum TapoCameraMessage {
         error == .deviceError(code: -40401) || error == .deviceError(code: -40404) || error == .deviceError(code: -40411)
     }
 }
+
+/// A Tapo camera answers an unsigned "login" on port 443 with a challenge (nonce, accepted encryptions), no credentials needed.
+nonisolated enum TapoCameraProbe {
+    static func probe(host: String, session: URLSession) async -> DiscoveredDevice? {
+        guard let url = URL(string: "https://\(host)") else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? TapoCameraMessage.json(["method": "login", "params": ["cnonce": TapoCameraKeys.newNonce(), "encrypt_type": "3", "username": "admin"]])
+        guard let (data, _) = try? await session.data(for: request), isCameraChallenge(data) else { return nil }
+        return DiscoveredDevice(kind: .tapoCamera, host: host, name: "Tapo Camera \(host)")
+    }
+
+    static func isCameraChallenge(_ body: Data) -> Bool {
+        guard let reply = try? TapoCameraMessage.object(body), reply["error_code"] is Int,
+              let data = (reply["result"] as? [String: Any])?["data"] as? [String: Any]
+        else { return false }
+        return data["nonce"] != nil || data["encrypt_type"] != nil
+    }
+}
