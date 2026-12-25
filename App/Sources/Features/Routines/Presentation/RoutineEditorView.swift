@@ -5,19 +5,29 @@ struct RoutineEditorView: View {
     let devices: [Device]
     var sensors: [Device] = []
     var cameras: [Device] = []
+    var watchedLabels: [Device.ID: [String]] = [:]
     let isNew: Bool
     let save: (Routine) -> Void
     let delete: (Routine) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    init(routine: Routine, devices: [Device], sensors: [Device] = [], cameras: [Device] = [], isNew: Bool, save: @escaping (Routine) -> Void, delete: @escaping (Routine) -> Void) {
+    init(routine: Routine, devices: [Device], sensors: [Device] = [], cameras: [Device] = [], watchedLabels: [Device.ID: [String]] = [:], isNew: Bool, save: @escaping (Routine) -> Void, delete: @escaping (Routine) -> Void) {
         _routine = State(initialValue: routine)
         self.devices = devices
         self.sensors = sensors
         self.cameras = cameras
+        self.watchedLabels = watchedLabels
         self.isNew = isNew
         self.save = save
         self.delete = delete
+    }
+
+    /// Pets and people, what this camera watches for, and the label already chosen.
+    private func labels(for motion: MotionTrigger) -> [String] {
+        var labels = SightingLabel.standard + (watchedLabels[motion.cameraID] ?? [])
+        if let label = motion.label { labels.append(label) }
+        var seen = Set<String>()
+        return labels.filter { seen.insert($0).inserted }
     }
 
     private var time: Binding<Date> {
@@ -79,11 +89,19 @@ struct RoutineEditorView: View {
                                 Text(camera.name).tag(camera.id)
                             }
                         }
+                        Picker("Sees", selection: motion.label) {
+                            Text("Any Motion").tag(String?.none)
+                            ForEach(labels(for: motion.wrappedValue), id: \.self) { label in
+                                Label(SightingLabel.displayName(label), systemImage: SightingLabel.symbol(label)).tag(Optional(label))
+                            }
+                        }
                     } header: {
                         Text("Motion")
                     } footer: {
                         if cameras.isEmpty {
                             Text("Add a camera first: Add Devices → How to Add → Tapo Cameras.")
+                        } else if let label = motion.wrappedValue.label {
+                            Text("Runs when the camera recognizes a \(SightingLabel.displayName(label).lowercased()), at most once every 5 minutes. Your Mac looks at the camera when it sees motion, on the device itself, so keep HomeHub open on it.")
                         } else {
                             Text("Runs when the camera starts seeing motion, at most once every 5 minutes. The Mac listens to the camera, so keep HomeHub open on it.")
                         }

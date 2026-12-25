@@ -10,7 +10,8 @@ struct RoutinesView: View {
         _viewModel = State(initialValue: RoutinesViewModel(
             repository: environment.routines,
             devices: environment.devices,
-            runner: environment.routineRunner
+            runner: environment.routineRunner,
+            sightings: environment.sightings.repository
         ))
         self.host = host
     }
@@ -75,7 +76,7 @@ struct RoutinesView: View {
                 }
             }
             .sheet(item: $editing) { routine in
-                RoutineEditorView(routine: routine, devices: viewModel.devices, sensors: viewModel.sensors, cameras: viewModel.cameras, isNew: !viewModel.routines.contains { $0.id == routine.id }) { saved in
+                RoutineEditorView(routine: routine, devices: viewModel.devices, sensors: viewModel.sensors, cameras: viewModel.cameras, watchedLabels: viewModel.watchedLabels, isNew: !viewModel.routines.contains { $0.id == routine.id }) { saved in
                     Task { await viewModel.save(saved) }
                 } delete: { removed in
                     Task { await viewModel.delete(removed) }
@@ -136,6 +137,9 @@ extension Routine {
     func headline(deviceName: (Device.ID) -> String?) -> String {
         if let motion {
             let camera = deviceName(motion.cameraID) ?? String(localized: "Camera")
+            if let label = motion.label {
+                return String(localized: "\(SightingLabel.displayName(label)) at \(camera)")
+            }
             return String(localized: "Motion at \(camera)")
         }
         guard let trigger = temperature else { return timeText }

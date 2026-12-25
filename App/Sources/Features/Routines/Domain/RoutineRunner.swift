@@ -12,6 +12,8 @@ import os
 ///   once per crossing. A reading that already meets the condition when HomeHub starts counts as a crossing.
 /// - Motion routines listen to their cameras and run when motion starts, at most once per `motionCooldown`,
 ///   so a pet walking around doesn't switch things over and over.
+/// - With `intelligence`, every camera is watched all the time: each visit is counted for the activity patterns, and
+///   routines waiting for that label ("sees a dog") run, with the same cooldown.
 actor RoutineRunner {
     private let routines: any RoutineRepository
     private let devices: any DeviceRepository
@@ -23,6 +25,7 @@ actor RoutineRunner {
     private let retryDelays: [Duration]
     private let sensorInterval: Duration
     private let motionCooldown: TimeInterval
+    private let intelligence: CameraIntelligence?
     /// Whether each temperature routine's condition held at the last reading, to run only when it starts holding.
     private var temperatureMet: [Routine.ID: Bool] = [:]
 
@@ -36,8 +39,10 @@ actor RoutineRunner {
         retryDelays: [Duration] = [.seconds(20), .seconds(60), .seconds(180)],
         sensorInterval: Duration = .seconds(60),
         motionCooldown: TimeInterval = 5 * 60,
+        intelligence: CameraIntelligence? = nil,
         now: @escaping @Sendable () -> Date = { .now }
     ) {
+        self.intelligence = intelligence
         self.sensorInterval = sensorInterval
         self.motionCooldown = motionCooldown
         self.routines = routines
@@ -55,6 +60,15 @@ actor RoutineRunner {
             group.addTask { await self.runSchedule() }
             group.addTask { await self.watchTemperatures() }
             group.addTask { await self.watchMotion() }
+            group.addTask { await self.watchCameras() }
+            if let intelligence = self.intelligence {
+                group.addTask {
+                    while !Task.isCancelled {
+                        await intelligence.prune()
+                        try? await Task.sleep(for: .seconds(6 * 60 * 60), tolerance: .seconds(10 * 60))
+                    }
+                }
+            }
         }
     }
 
@@ -66,7 +80,9 @@ actor RoutineRunner {
             let next = enabled.compactMap { $0.nextFire(after: lastCheck, calendar: calendar) }.min()
             if let next { Log.routines.debug("Next routine at \(next, privacy: .public)") }
             let wait = min(max(next.map { $0.timeIntervalSince(now()) } ?? 60, 0.5), 60)
-            try? await Task.sleep(for: .seconds(wait))
+            // Precise when a routine is near; otherwise the minute check can wait for the system to be awake anyway.
+            let isNear = next.map { $0.timeIntervalSince(now()) < 70 } ?? false
+            try? await Task.sleep(for: .seconds(wait), tolerance: isNear ? .zero : .seconds(5))
             let current = now()
             // Not awaited: a routine still retrying a device must not hold up the next check.
             let window = (lastCheck, current)
@@ -101,7 +117,7 @@ actor RoutineRunner {
     private func watchTemperatures() async {
         while !Task.isCancelled {
             await checkTemperatures()
-            try? await Task.sleep(for: sensorInterval)
+            try? await Task.sleep(for: sensorInterval, tolerance: sensorInterval / 10)
         }
     }
 
@@ -143,34 +159,61 @@ actor RoutineRunner {
         return due
     }
 
-    /// Keeps one motion subscription per camera that an enabled routine watches; checks for edits every minute.
+    /// Keeps one motion subscription per camera that an enabled routine waits for any motion on.
     private func watchMotion() async {
-        var watchers: [Device.ID: Task<Void, Never>] = [:]
-        while !Task.isCancelled {
-            let cameras = Set(((try? await routines.all()) ?? []).filter(\.isEnabled).compactMap(\.motion?.cameraID))
-            for (id, watcher) in watchers where !cameras.contains(id) {
-                watcher.cancel()
-                watchers[id] = nil
+        await keepOneTask(per: {
+            Set(((try? await self.routines.all()) ?? []).filter { $0.isEnabled && $0.motion?.label == nil }.compactMap(\.motion?.cameraID))
+        }) { await self.watchCamera($0) }
+    }
+
+    /// Has Vision watch every camera.
+    private func watchCameras() async {
+        guard let intelligence else { return }
+        await keepOneTask(per: {
+            Set(((try? await self.devices.all()) ?? []).filter { $0.capabilities.contains(.video) }.map(\.id))
+        }) { id in
+            guard let camera = ((try? await self.devices.all()) ?? []).first(where: { $0.id == id }) else { return }
+            await intelligence.watch(camera, also: { await self.labels(awaitedOn: id) }) { label in
+                // Not awaited: a routine still retrying a device must not hold up the watching.
+                Task { await self.sighted(label, on: id) }
             }
-            for id in cameras where watchers[id] == nil {
-                watchers[id] = Task { await self.watchCamera(id) }
-            }
-            try? await Task.sleep(for: .seconds(60))
         }
-        for watcher in watchers.values { watcher.cancel() }
+    }
+
+    /// Runs `body` for each camera `wanted` lists, until it's no longer there; checks for changes every minute.
+    private func keepOneTask(per wanted: () async -> Set<Device.ID>, body: @escaping @Sendable (Device.ID) async -> Void) async {
+        var tasks: [Device.ID: Task<Void, Never>] = [:]
+        while !Task.isCancelled {
+            let cameras = await wanted()
+            for (id, task) in tasks where !cameras.contains(id) {
+                task.cancel()
+                tasks[id] = nil
+            }
+            for id in cameras where tasks[id] == nil {
+                tasks[id] = Task { await body(id) }
+            }
+            try? await Task.sleep(for: .seconds(60), tolerance: .seconds(10))
+        }
+        for task in tasks.values { task.cancel() }
     }
 
     /// Listens to one camera, subscribing again (with growing pauses) whenever it stops answering.
     private func watchCamera(_ id: Device.ID) async {
         var failures = 0
+        var isMoving = false
         while !Task.isCancelled {
             if let camera = ((try? await devices.all()) ?? []).first(where: { $0.id == id }) {
                 do {
                     for try await isMotion in try await hub.motionEvents(of: camera) {
                         failures = 0
-                        if isMotion { await motionStarted(on: id) }
+                        guard isMotion != isMoving else { continue }
+                        isMoving = isMotion
+                        Log.camera.notice("'\(camera.name, privacy: .public)' motion \(isMotion ? "started" : "stopped", privacy: .public)")
+                        guard isMotion else { continue }
+                        await motionStarted(on: id)
                     }
                 } catch {
+                    isMoving = false
                     failures += 1
                     Log.routines.error("Motion from '\(camera.name, privacy: .public)' stopped (\(failures)): \(String(describing: error), privacy: .public)")
                 }
@@ -186,7 +229,7 @@ actor RoutineRunner {
         let current = now()
         let today = calendar.component(.weekday, from: current)
         var due: [Routine] = []
-        for routine in all where routine.isEnabled && routine.motion?.cameraID == cameraID && routine.weekdays.contains(today) {
+        for routine in all where routine.isEnabled && routine.motion?.cameraID == cameraID && routine.motion?.label == nil && routine.weekdays.contains(today) {
             if let lastRun = routine.lastRunAt, current.timeIntervalSince(lastRun) < motionCooldown { continue }
             Log.routines.info("'\(routine.name, privacy: .public)': motion")
             try? await routines.markRan(id: routine.id, at: current, failures: 0)
@@ -196,6 +239,29 @@ actor RoutineRunner {
             for routine in due { group.addTask { await self.execute(routine) } }
         }
         return due
+    }
+
+    /// Runs each enabled routine waiting for `label` on this camera that's active today and outside the cooldown.
+    @discardableResult
+    func sighted(_ label: String, on cameraID: Device.ID) async -> [Routine] {
+        let all = (try? await routines.all()) ?? []
+        let current = now()
+        let today = calendar.component(.weekday, from: current)
+        var due: [Routine] = []
+        for routine in all where routine.isEnabled && routine.motion?.cameraID == cameraID && routine.motion?.label == label && routine.weekdays.contains(today) {
+            if let lastRun = routine.lastRunAt, current.timeIntervalSince(lastRun) < motionCooldown { continue }
+            Log.routines.info("'\(routine.name, privacy: .public)': saw \(label, privacy: .public)")
+            try? await routines.markRan(id: routine.id, at: current, failures: 0)
+            due.append(routine)
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for routine in due { group.addTask { await self.execute(routine) } }
+        }
+        return due
+    }
+
+    private func labels(awaitedOn cameraID: Device.ID) async -> Set<String> {
+        Set(((try? await routines.all()) ?? []).filter { $0.isEnabled && $0.motion?.cameraID == cameraID }.compactMap(\.motion?.label))
     }
 
     func execute(_ routine: Routine) async {

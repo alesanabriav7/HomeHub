@@ -33,6 +33,7 @@ let project = Project(
                 "NSBonjourServices": .array(["_hue._tcp"]),
                 "NSBluetoothAlwaysUsageDescription": "HomeHub controls Govee lights nearby over Bluetooth.",
                 "NSHomeKitUsageDescription": "HomeHub uses Apple Home to turn on your TV when it's asleep.",
+                "NSPhotoLibraryAddUsageDescription": "HomeHub saves the photos and videos you take from your cameras to your library.",
                 "NSAppTransportSecurity": .dictionary(["NSAllowsLocalNetworking": true]),
                 // iCloud sync: an empty value turns it off for a build signed without iCloud.
                 "HomeHubCloudContainer": "$(HOMEHUB_CLOUD_CONTAINER)",

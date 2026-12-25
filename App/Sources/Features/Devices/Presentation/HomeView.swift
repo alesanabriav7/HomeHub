@@ -30,10 +30,10 @@ struct HomeView: View {
     #if !targetEnvironment(macCatalyst)
     @Environment(RemoteAccessModel.self) private var remoteAccess: RemoteAccessModel?
     #endif
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isOnScreen) private var isOnScreen
 
     private struct StreamKey: Equatable {
-        let isForeground: Bool
+        let isOnScreen: Bool
         let connections: [Connection.ID]
     }
 
@@ -121,7 +121,8 @@ struct HomeView: View {
                     connection: connection,
                     account: connection.flatMap(account(of:)),
                     send: { command, device in await viewModel.send(command, to: device) },
-                    liveStream: { try await viewModel.liveStream(of: $0) }
+                    liveStream: { try await viewModel.liveStream(of: $0) },
+                    sightings: environment.sightings
                 )
                 .toolbar {
                     if let connection = device.flatMap(connection(of:)) {
@@ -227,14 +228,14 @@ struct HomeView: View {
         }
         .task { await viewModel.observe() }
         .task { await viewModel.observeScenes() }
-        // Coming back to the foreground restarts it, so Home reads every device again right away.
-        .task(id: scenePhase != .background) {
-            guard scenePhase != .background else { return }
+        // Coming back restarts it, so Home reads what went out of date meanwhile right away.
+        .task(id: isOnScreen) {
+            guard isOnScreen else { return }
             await viewModel.keepFresh()
         }
         // Restarts when a connection is added or removed, so its stream opens or closes.
-        .task(id: StreamKey(isForeground: scenePhase != .background, connections: viewModel.groups.map(\.id))) {
-            guard scenePhase != .background else { return }
+        .task(id: StreamKey(isOnScreen: isOnScreen, connections: viewModel.groups.map(\.id))) {
+            guard isOnScreen else { return }
             await viewModel.streamChanges()
         }
         .sheet(item: $sensorHub) { hub in
@@ -285,7 +286,7 @@ private extension HomeView {
                 hubs: kind == .sensor ? tapoHubs : [],
                 addSensor: { sensorHub = $0 },
                 connection: connection(of:),
-                liveStream: { try await viewModel.liveStream(of: $0) },
+                previewStream: { try await viewModel.previewStream(of: $0) },
                 toggle: { device in Task { await viewModel.send(.setPower(!device.isOnForDisplay), to: device) } },
                 rename: { startRenaming($0) },
                 remove: { connectionToRemove = $0 }
@@ -313,7 +314,7 @@ private struct DeviceSection: View {
     var hubs: [Connection] = []
     var addSensor: (Connection) -> Void = { _ in }
     let connection: (Device) -> Connection?
-    let liveStream: (Device) async throws -> CameraStream
+    let previewStream: (Device) async throws -> CameraStream
     let toggle: (Device) -> Void
     let rename: (Device) -> Void
     let remove: (Connection) -> Void
@@ -398,7 +399,7 @@ private struct DeviceSection: View {
     @ViewBuilder
     private func tile(for device: Device) -> some View {
         if device.kind == .camera {
-            CameraTile(device: device, liveStream: liveStream)
+            CameraTile(device: device, previewStream: previewStream)
         } else {
             DeviceTile(device: device) { toggle(device) }
         }

@@ -6,6 +6,7 @@ struct CameraControls: View {
     let facts: DeviceFacts
     let send: (DeviceCommand, Device) async -> Void
     let liveStream: (Device) async throws -> CameraStream
+    var sightings: SightingServices?
     @State private var stream: CameraStream?
     @State private var streamUnavailable = false
 
@@ -43,6 +44,10 @@ struct CameraControls: View {
                         .foregroundStyle(.secondary)
                 }
 
+                if let sightings {
+                    ActivityCard(cameraID: device.id, services: sightings)
+                }
+
                 DeviceInfoCard(facts: facts)
             }
             .padding()
@@ -66,7 +71,7 @@ struct CameraControls: View {
                     .foregroundStyle(.white.opacity(0.8))
             }
         } else if let stream {
-            LiveVideoView(stream: stream)
+            LiveVideoView(stream: stream, showsCapture: true)
                 .id(stream)
         } else if streamUnavailable {
             placeholder {
@@ -91,9 +96,10 @@ struct CameraControls: View {
 
 /// A camera on Home: its live video with the name on top, like Apple Home's camera tiles. Tapping opens its controls.
 /// The stream stops when the tile leaves the screen, so opening the camera never holds two streams.
+/// It plays the camera's lighter stream: a tile is too small to show the full one, which costs far more to receive and decode.
 struct CameraTile: View {
     let device: Device
-    let liveStream: (Device) async throws -> CameraStream
+    let previewStream: (Device) async throws -> CameraStream
     @State private var stream: CameraStream?
     @State private var streamUnavailable = false
 
@@ -126,7 +132,7 @@ struct CameraTile: View {
         .accessibilityHint(Text("Shows controls"))
         .task(id: isWatching) {
             guard isWatching else { stream = nil; return }
-            stream = try? await liveStream(device)
+            stream = try? await previewStream(device)
             streamUnavailable = stream == nil
         }
     }
@@ -181,10 +187,8 @@ struct CameraTile: View {
 private struct LiveBadge: View {
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: "circle.fill")
-                .font(.system(size: 7))
-                .foregroundStyle(.red)
-                .symbolEffect(.pulse, options: .repeating)
+            BreathingDot()
+                .frame(width: 7, height: 7)
             Text("LIVE")
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(.white)
@@ -193,6 +197,42 @@ private struct LiveBadge: View {
         .padding(.vertical, 4)
         .background(.black.opacity(0.45), in: .capsule)
         .accessibilityHidden(true)
+    }
+}
+
+/// Animated by Core Animation at a low frame rate. A repeating SwiftUI effect redraws at the display's full rate for as
+/// long as it's on screen, which cost more than receiving and decoding the video next to it.
+private struct BreathingDot: UIViewRepresentable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeUIView(context: Context) -> UIView {
+        let view = DotView()
+        view.backgroundColor = .systemRed
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        guard !reduceMotion else { return view.layer.removeAllAnimations() }
+        guard view.layer.animation(forKey: "breathing") == nil else { return }
+        let breathing = CABasicAnimation(keyPath: "opacity")
+        breathing.fromValue = 1
+        breathing.toValue = 0.35
+        breathing.duration = 1
+        breathing.autoreverses = true
+        breathing.repeatCount = .infinity
+        breathing.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        breathing.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 15)
+        // Otherwise it's gone after the app comes back from the background.
+        breathing.isRemovedOnCompletion = false
+        view.layer.add(breathing, forKey: "breathing")
+    }
+
+    private final class DotView: UIView {
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            layer.cornerRadius = bounds.height / 2
+        }
     }
 }
 

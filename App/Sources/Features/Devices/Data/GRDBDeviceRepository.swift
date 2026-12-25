@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-nonisolated struct DeviceRecord: Codable, FetchableRecord, PersistableRecord {
+nonisolated struct DeviceRecord: Codable, Equatable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "device"
 
     var id: String
@@ -50,7 +50,6 @@ nonisolated struct GRDBDeviceRepository: DeviceRepository {
                 try DeviceRecord.fetchAll(db).map(\.device)
                     .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             }
-            // Polling rewrites the same rows every few seconds; only real changes reach the UI.
             .removeDuplicates()
             .values(in: database.reader)
     }
@@ -66,8 +65,7 @@ nonisolated struct GRDBDeviceRepository: DeviceRepository {
             let knownInfo = Dictionary(existing.compactMap { record in record.info.map { (record.id, $0) } }) { first, _ in first }
             // Govee over Bluetooth can't read its color back: keep the last one set instead of blanking it on every refresh.
             let knownColors = Dictionary(existing.compactMap { record in record.state.color.map { (record.id, $0) } }) { first, _ in first }
-            _ = try DeviceRecord.filter(Column("connectionId") == connectionID).deleteAll(db)
-            for device in devices where device.connectionID == connectionID {
+            let records = devices.filter { $0.connectionID == connectionID }.map { device in
                 var record = DeviceRecord(device)
                 record.customName = customNames[record.id]
                 if record.state.color == nil, device.capabilities.contains(.color) {
@@ -79,8 +77,12 @@ nonisolated struct GRDBDeviceRepository: DeviceRepository {
                         archetype: record.info?.archetype ?? known.archetype
                     )
                 }
-                try record.insert(db)
+                return record
             }
+            // Most reads find nothing new. Not writing then spares the disk and every observer of this table.
+            guard records.sorted(by: { $0.id < $1.id }) != existing.sorted(by: { $0.id < $1.id }) else { return }
+            _ = try DeviceRecord.filter(Column("connectionId") == connectionID).deleteAll(db)
+            for record in records { try record.insert(db) }
         }
     }
 
@@ -106,7 +108,7 @@ nonisolated struct GRDBDeviceRepository: DeviceRepository {
 
     func updateState(_ state: DeviceState, deviceID: Device.ID) async throws {
         try await database.writer.write { db in
-            guard var record = try DeviceRecord.fetchOne(db, key: deviceID) else { return }
+            guard var record = try DeviceRecord.fetchOne(db, key: deviceID), record.state != state else { return }
             record.state = state
             try record.update(db)
         }

@@ -95,8 +95,19 @@ actor ONVIFClient {
             Log.camera.info("Listening for motion at \(self.host, privacy: .public)")
             let renewAt = ContinuousClock.now + .seconds(8 * 60)
             defer { Task { [address] in try? await self.call(address, body: ONVIFMessage.unsubscribe, action: ONVIFMessage.unsubscribeAction) } }
+            var drops = 0
             while !Task.isCancelled, ContinuousClock.now < renewAt {
-                let pulled = try await call(address, body: ONVIFMessage.pullMessages, action: ONVIFMessage.pullMessagesAction, timeout: 45)
+                let pulled: String
+                do {
+                    pulled = try await call(address, body: ONVIFMessage.pullMessages, action: ONVIFMessage.pullMessagesAction, timeout: 45)
+                    drops = 0
+                } catch let error as URLError where error.code == .networkConnectionLost && drops < 3 {
+                    // Tapo cameras hang up after reporting motion. The subscription is still there, so ask again
+                    // instead of missing what happens next.
+                    drops += 1
+                    try await Task.sleep(for: .milliseconds(200))
+                    continue
+                }
                 for motion in ONVIFMessage.motionStates(from: pulled) where motion != lastMotion {
                     lastMotion = motion
                     yield(motion)

@@ -45,7 +45,7 @@ nonisolated struct MCPEndpoint: Sendable {
             let value: Any
             switch tool {
             case "list_devices":
-                value = try await control.allDevices().map(DeviceJSON.object)
+                value = try await control.currentDevices().map(DeviceJSON.object)
             case "control_device":
                 guard let name = arguments["device"] as? String else { throw APIInputError("Give \"device\": a device name or ID.") }
                 let device = try await control.device(matching: name)

@@ -14,7 +14,8 @@ extension DeviceProvider {
 
 /// A provider whose device pushes its changes, so the app updates without polling.
 nonisolated protocol ChangeStreaming: DeviceProvider {
-    /// Calls `changed` whenever a device changes; returns or throws when the stream ends.
+    /// Calls `changed` once the stream opens (something may have changed before it did) and whenever a device changes;
+    /// returns or throws when the stream ends.
     func streamChanges(_ changed: @escaping @Sendable () -> Void) async throws
 }
 

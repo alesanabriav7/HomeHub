@@ -100,6 +100,39 @@ nonisolated struct AppDatabase: Sendable {
         migrator.registerMigration("v8_addRoutineMotion") { db in
             try db.alter(table: "routine") { t in t.add(column: "motion", .jsonText) }
         }
+        migrator.registerMigration("v9_createSightings") { db in
+            // Visits per hour, per camera, label and day: what the patterns are drawn from.
+            try db.create(table: "activityDay") { t in
+                t.primaryKey("id", .text)
+                t.column("cameraId", .text).notNull().indexed()
+                t.column("label", .text).notNull()
+                t.column("day", .text).notNull().indexed()
+                t.column("hourCounts", .jsonText).notNull()
+                t.column("lastSeenAt", .datetime).notNull()
+            }
+            try db.create(table: "watchList") { t in
+                t.primaryKey("cameraId", .text)
+                t.column("labels", .jsonText).notNull()
+            }
+        }
+        migrator.registerMigration("v10_createSightingEvidence") { db in
+            // The picture and numbers behind each counted visit, so a sighting can be checked, kept on this device.
+            try db.create(table: "sightingEvidence") { t in
+                t.primaryKey("id", .text)
+                t.column("cameraId", .text).notNull()
+                t.column("label", .text).notNull()
+                t.column("at", .datetime).notNull()
+                t.column("confidence", .double).notNull()
+                t.column("frames", .integer).notNull()
+                t.column("looked", .integer).notNull()
+                t.column("boxX", .double)
+                t.column("boxY", .double)
+                t.column("boxWidth", .double)
+                t.column("boxHeight", .double)
+                t.column("snapshot", .blob)
+            }
+            try db.create(index: "sightingEvidence_cameraId_at", on: "sightingEvidence", columns: ["cameraId", "at"])
+        }
         return migrator
     }
 }

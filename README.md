@@ -33,6 +33,11 @@
 
 ## What's new
 
+- **Your cameras know your pets.** The Mac watches each camera and counts every visit of a dog, a cat or a person, each one separately when there are several at once, and keeps the best picture of each. All with Apple's Vision, on your Mac. [How it works](#pets-and-people).
+- **When do they show up?** The camera's page charts visits by hour over the last week, with the busiest two hours. **Watch For…** adds other things Vision can recognize and turns on notifications such as *"Dog in Living Room"*.
+- **Routines that wait for a pet or a person.** *When the camera sees a dog → turn on the lamp.*
+- **Photos and clips from any camera,** saved to your photo library, and boxes on the live video around the pets and people it recognizes.
+- **Easier on the battery.** Live video, polling and animations stop when nobody can see HomeHub, and the Mac analyzes the picture only when something in it changes.
 - **Tapo cameras, live on Home.** The C211 and other plug-in Tapo cameras show live video right on Home, with a breathing **LIVE** badge; tap for pan, tilt and privacy mode. Tested with a real C211.
 - **Cameras set up like everything else.** The Wi-Fi scan finds Tapo cameras, and setup asks for the camera account with the exact steps in the Tapo app. If the account isn't created yet, HomeHub says so instead of a generic error. [How to add one](#tapo-cameras).
 - **Resize any card.** Touch and hold a card (right-click on Mac) and pick **Small** or **Wide** from the row on top of the menu. Cameras start wide. Every section shares one grid, so edges line up.
@@ -131,17 +136,29 @@ Live video is tested on a real C211. Battery cameras (C4xx) don't offer local vi
 Until the camera account exists, the camera keeps its video and control ports shut; HomeHub still finds it and tells you which step is missing. If it isn't found, **Add Manually** with **Tapo Camera** and its address (Tapo app → camera → **Settings → Device Info**) works too.
 
 What you get:
-- **Live video** on Home and on the camera's page, played by HomeHub itself (RTSP, H.264), straight from the camera.
+- **Live video** on Home and on the camera's page, played by HomeHub itself (RTSP, H.264), straight from the camera. Home plays the camera's light stream and the camera's page the full one; both pause while HomeHub isn't visible.
+- **Photos and clips.** **Take Photo** and **Record** on the camera's page save to your photo library, in the stream's full quality. Clips have no sound.
 - **Pan and tilt** with the arrows.
 - **Privacy mode.** For HomeHub the camera is "on" while it watches and "off" in privacy mode, so scenes, routines and Siri switch it like a plug: *"Turn off Living Room Camera in HomeHub."*
-- **Motion routines.** **Routines → When → Motion** runs actions when the camera starts seeing motion, at most once every 5 minutes. The Mac listens to the camera, like it reads sensors.
+- **Motion routines.** **Routines → When → Motion** runs actions when the camera starts seeing motion, or only when it sees a dog, a cat, a person or anything else it watches for, at most once every 5 minutes. The Mac listens to the camera, like it reads sensors.
+
+### Pets and people
+
+While HomeHub is open on the Mac, it watches every camera that has live video:
+
+- **One visit each.** A visit lasts until the pet or person has been out of sight for two minutes. A cat, a dog and two people at once are four visits, each with its best picture. Tap a picture to see why it was counted; **Not a Dog** takes a mistake back.
+- **Private.** Recognition runs on the Mac and pictures never leave it. They're deleted after 14 days.
+- **Notifications** are off until you turn them on for each pet, person or thing in **Watch For…**. Your iPhone gets them too, through iCloud.
+- **Only dogs, or only cats?** Remove the other one in **Watch For…** and every pet counts as yours.
+- **Keep the Mac on.** Plugged in, HomeHub keeps it awake to watch; on battery it may sleep, and then nothing is counted. Hide the window (⌘H) instead of closing it: closing it quits HomeHub.
+- **What it misses.** Pets that are far away, mostly hidden or in the night picture are often missed. One that was already asleep when HomeHub opened counts once it moves.
 
 ### Away from home
 
 HomeHub has no server and never sends video through a cloud. To see the camera (and control everything else) while traveling, reach your home network through a VPN. HomeHub then works exactly as it does at home:
 
 - **Tailscale** (free for personal use): install it on a Mac that stays at home and turn it into a [subnet router](https://tailscale.com/kb/1019/subnets) for your home network (e.g. `192.168.1.0/24`), then install Tailscale on your iPhone. Or run Tailscale or WireGuard on the router, if it supports it.
-- Keep the VPN on while away. Video uses the camera's main stream (2K), about 2–3 Mbps.
+- Keep the VPN on while away. The camera's page uses its main stream (2K), about 2–3 Mbps; Home uses the light one.
 - Don't open the camera's ports on your router: RTSP and ONVIF aren't meant for the open internet.
 
 ## iCloud sync
@@ -154,6 +171,7 @@ On by default, in **Settings → iCloud**. Sign in to the same iCloud account on
 | Names you give devices | Device state (on, brightness, °C): each reads it from your network |
 | Scenes and routines | When a routine last ran. Only the Mac runs routines |
 | Device keys, including the Tapo local account, via iCloud Keychain | The Mac's local API token |
+| Visits per hour and what each camera watches for | Camera pictures: they stay on the Mac that saw them |
 
 - A device added on the Mac shows up on the iPhone within seconds, ready to use, with no passwords to enter again.
 - If two devices change the same thing, the latest change wins. If the same bridge was added on two devices before they synced, the older one is kept everywhere.
@@ -295,7 +313,7 @@ gh release create v1.0.0 dist/HomeHub-1.0.0-mac.zip --title "HomeHub 1.0.0" --ge
 
 **Debug logs**
 
-Every area logs under your bundle ID, with one category per area (Hub, Setup, Discovery, Hue, GoveeLAN, GoveeBluetooth, Tapo, LG, Samsung, HomeKit, Routines). Keys and passwords are never logged.
+Every area logs under your bundle ID, with one category per area (Hub, Setup, Discovery, Hue, GoveeLAN, GoveeBluetooth, Tapo, LG, Samsung, HomeKit, Routines, Camera). Keys and passwords are never logged.
 
 ```sh
 log stream --level debug --predicate 'subsystem == "com.example.homehub"'
@@ -389,7 +407,7 @@ Shelly now appears in **Add Device**. Once added, it shows up on Home, in scenes
 App/Sources/
   App/            composition root (AppEnvironment) and app entry
   Core/           database (GRDB), Keychain, iCloud sync, logging, design system
-  Features/       Devices, Connections (setup), Scenes, Routines, Settings
+  Features/       Devices, Connections (setup), Scenes, Routines, Sightings (pets and people on cameras), Settings
   Providers/      one folder per brand: Hue, Govee, Tapo (plugs, bulbs, hubs, sensors, setup), TapoCamera (RTSP, ONVIF), TV (LG, Samsung)
 App/Tests/        Swift Testing suites
 scripts/          release build

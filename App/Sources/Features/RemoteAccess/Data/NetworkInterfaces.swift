@@ -49,7 +49,7 @@ extension NetworkInterfaces {
             monitor.start(queue: DispatchQueue(label: "homehub.network-changes"))
             let timer = Task {
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: interval)
+                    try? await Task.sleep(for: interval, tolerance: interval / 6)
                     continuation.yield()
                 }
             }

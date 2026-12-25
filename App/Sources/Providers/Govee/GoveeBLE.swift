@@ -160,6 +160,13 @@ nonisolated final class GoveeBLECentral: NSObject, CBCentralManagerDelegate, CBP
         return reply
     }
 
+    /// Lets go of a light that was only read, instead of holding the radio in case a command follows.
+    func releaseSoon(_ id: UUID) {
+        queue.async { [self] in
+            if links[id]?.write != nil { touch(id, idleAfter: 2) }
+        }
+    }
+
     func disconnectAll() {
         queue.sync {
             for link in links.values { central?.cancelPeripheralConnection(link.peripheral) }
@@ -233,14 +240,14 @@ nonisolated final class GoveeBLECentral: NSObject, CBCentralManagerDelegate, CBP
         touch(id)
     }
 
-    private func touch(_ id: UUID) {
+    private func touch(_ id: UUID, idleAfter delay: TimeInterval? = nil) {
         links[id]?.idle?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, let link = links.removeValue(forKey: id) else { return }
             manager.cancelPeripheralConnection(link.peripheral)
         }
         links[id]?.idle = work
-        queue.asyncAfter(deadline: .now() + idleDisconnect, execute: work)
+        queue.asyncAfter(deadline: .now() + (delay ?? idleDisconnect), execute: work)
     }
 
     private func finishConnecting(_ id: UUID, success: Bool) {

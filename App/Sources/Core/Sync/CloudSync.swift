@@ -9,7 +9,7 @@ nonisolated enum CloudSyncStatus: Equatable, Sendable {
     case failed(String)
 }
 
-/// Keeps the home's setup (connections, device names, scenes, routines) the same on every device signed in
+/// Keeps the home's setup (connections, device names, scenes, routines, camera activity) the same on every device signed in
 /// to the person's iCloud, through their private CloudKit database. Payloads are end-to-end encrypted.
 actor CloudSync: CKSyncEngineDelegate {
     static let zoneID = CKRecordZone.ID(zoneName: "Home")

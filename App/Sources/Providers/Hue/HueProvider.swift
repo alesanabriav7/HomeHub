@@ -53,6 +53,7 @@ nonisolated struct HueProvider: ChangeStreaming {
             let (bytes, response) = try await session.bytes(for: request)
             try HueAPIError.check(response)
             Log.hue.info("Listening to \(connection.host, privacy: .public) for changes")
+            changed()
             for try await line in bytes.lines where HueEventStream.isLightChange(line) {
                 changed()
             }

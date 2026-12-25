@@ -102,6 +102,8 @@ nonisolated struct KeychainSecretStore: SecretStore {
         let deleted = SecItemDelete(probe as CFDictionary)
         guard deleted != errSecMissingEntitlement else { return nil }
         probe[kSecValueData as String] = Data()
+        // Like the secrets themselves: HomeHub can open while the Mac's screen is locked.
+        probe[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         let added = SecItemAdd(probe as CFDictionary, nil)
         probe.removeValue(forKey: kSecValueData as String)
         SecItemDelete(probe as CFDictionary)

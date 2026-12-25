@@ -9,6 +9,7 @@ final class CloudSyncController {
     private let sync: CloudSync?
     private(set) var status: CloudSyncStatus = .off
     private(set) var isEnabled: Bool
+    @ObservationIgnored private var lastFetch: ContinuousClock.Instant?
 
     /// False in builds that can't use iCloud, such as the portable Mac download.
     var isAvailable: Bool { sync != nil }
@@ -30,8 +31,10 @@ final class CloudSyncController {
         if enabled { await sync?.start() } else { await sync?.stop() }
     }
 
+    /// On every return to the app, at most once a minute: pushes bring the rest.
     func fetchNow() async {
-        guard isEnabled else { return }
+        guard isEnabled, lastFetch.map({ ContinuousClock.now - $0 > .seconds(60) }) ?? true else { return }
+        lastFetch = .now
         await sync?.fetchNow()
     }
 }

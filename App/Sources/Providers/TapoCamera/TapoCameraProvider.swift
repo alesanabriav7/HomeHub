@@ -59,6 +59,12 @@ nonisolated struct TapoCameraProvider: CameraProviding {
         return CameraStream(url: url, username: username, password: password)
     }
 
+    /// Tapo's second stream is 640×360: plenty for Vision, and light on the camera and the network.
+    func analysisStream() throws -> CameraStream {
+        guard let url = URL(string: "rtsp://\(connection.host):554/stream2") else { throw ConnectionError.missingHost }
+        return CameraStream(url: url, username: username, password: password)
+    }
+
     func motionEvents() -> AsyncThrowingStream<Bool, any Error> {
         onvif.motionEvents()
     }

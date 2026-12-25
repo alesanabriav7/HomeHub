@@ -8,6 +8,7 @@ nonisolated struct GoveeBLEProvider: DeviceProvider {
     func fetchDevices() async throws -> [Device] {
         let id = try peripheralID()
         let model = central.model(of: id)
+        defer { central.releaseSoon(id) }
         let power = try await central.query(GoveeBLEPacket.power, from: id)
         let brightness = try? await central.query(GoveeBLEPacket.brightness, from: id)
         return [

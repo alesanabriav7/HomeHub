@@ -37,7 +37,10 @@ struct HomeHubApp: App {
                 HomeView(environment: environment)
                     .environment(routineHost)
                     .hubAppearance()
+                    .modifier(OnScreenTracking())
                     .task { await SpotlightIndexer.run(control: environment.control, devices: environment.devices, scenes: environment.scenes) }
+                    // On every device: notifies when a watched pet or person is seen, here or through iCloud.
+                    .task { await environment.sightingNotifier.run() }
                     .environment(cloudSync)
                     .task {
                         // Pushes from iCloud tell this device when another one changed something.
@@ -52,17 +55,9 @@ struct HomeHubApp: App {
                     .task { await integrations?.applyAPISettings() }
                     .environment(remoteHub)
                     .task { await remoteHub?.run() }
-                    // This Mac is the hub: it runs routines and stays awake while any is enabled.
+                    // This Mac is the hub: it runs routines, watches the cameras and stays awake for them.
                     .task { await environment.routineRunner.run() }
-                    .task {
-                        do {
-                            for try await routines in environment.routines.observeAll() {
-                                routineHost.keepAwake(routines.contains(where: \.isEnabled))
-                            }
-                        } catch {
-                            Log.routines.error("Watching routines failed: \(String(describing: error), privacy: .public)")
-                        }
-                    }
+                    .task { await routineHost.run(routines: environment.routines, devices: environment.devices) }
                     #else
                     .environment(remoteAccess)
                     // Checked while in the foreground: on launch, on return, on network changes and every 30 seconds.

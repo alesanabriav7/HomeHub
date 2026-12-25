@@ -43,7 +43,7 @@ final class RemoteHubHost {
     /// Follows network changes (Tailscale connecting, a new Wi-Fi address) until cancelled.
     func run() async {
         await apply()
-        for await _ in NetworkInterfaces.changes(every: .seconds(30)) { await apply() }
+        for await _ in NetworkInterfaces.changes(every: .seconds(30)) where isEnabled { await apply() }
     }
 
     func apply() async {

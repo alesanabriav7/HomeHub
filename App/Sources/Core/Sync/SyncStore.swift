@@ -8,6 +8,10 @@ nonisolated enum SyncedType: String, CaseIterable, Sendable {
     case routine = "Routine"
     /// A name the person gave a device. The device itself comes from refreshing its connection.
     case deviceName = "DeviceName"
+    /// A camera's visits by hour for one label and day: the patterns, without any image.
+    case activityDay = "ActivityDay"
+    /// What a camera watches for and what notifies.
+    case watchList = "WatchList"
 }
 
 nonisolated struct SyncedItem: Equatable, Sendable {
@@ -181,6 +185,12 @@ nonisolated struct SyncStore: Sendable {
                 } else {
                     isPendingApply = true
                 }
+            case .activityDay:
+                var day = try Self.decode(ActivityDay.self, payload)
+                if let local = try ActivityDayRecord.fetchOne(db, key: id)?.activityDay { day = day.merged(with: local) }
+                try ActivityDayRecord(day).save(db)
+            case .watchList:
+                try WatchListRecord(Self.decode(WatchList.self, payload)).save(db)
             }
             try SyncRecordRow(recordName: recordName, payload: payload, systemFields: systemFields, isPendingApply: isPendingApply).save(db)
             return changedConnection
@@ -199,6 +209,8 @@ nonisolated struct SyncStore: Sendable {
                     device.customName = nil
                     try device.update(db)
                 }
+            case .activityDay: _ = try ActivityDayRecord.deleteOne(db, key: id)
+            case .watchList: _ = try WatchListRecord.deleteOne(db, key: id)
             }
             _ = try SyncRecordRow.deleteOne(db, key: recordName)
         }
@@ -272,6 +284,12 @@ nonisolated struct SyncStore: Sendable {
         }
         for record in try RoutineRecord.fetchAll(db) {
             items.append(SyncedItem(type: .routine, id: record.id, payload: try encode(RoutinePayload(record.routine))))
+        }
+        for record in try ActivityDayRecord.fetchAll(db) {
+            items.append(SyncedItem(type: .activityDay, id: record.id, payload: try encode(record.activityDay)))
+        }
+        for record in try WatchListRecord.fetchAll(db) {
+            items.append(SyncedItem(type: .watchList, id: record.cameraId, payload: try encode(record.watchList)))
         }
         let localOnly = Set(try String.fetchAll(db, sql: "SELECT id FROM connection WHERE kind = ?", arguments: [ProviderKind.goveeBluetooth.rawValue]))
         for record in try DeviceRecord.filter(Column("customName") != nil).fetchAll(db) {

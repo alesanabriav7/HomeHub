@@ -60,9 +60,11 @@ nonisolated struct TemperatureTrigger: Hashable, Codable, Sendable {
     }
 }
 
-/// Fires when a camera starts seeing motion.
+/// Fires when a camera starts seeing motion, or, with a label, when it recognizes that (a dog, a person…).
 nonisolated struct MotionTrigger: Hashable, Codable, Sendable {
     var cameraID: Device.ID
+    /// A Vision label such as "dog". Nil runs on any motion.
+    var label: String? = nil
 }
 
 nonisolated struct RoutineAction: Hashable, Codable, Sendable {

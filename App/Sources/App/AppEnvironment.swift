@@ -12,6 +12,8 @@ nonisolated struct AppEnvironment: Sendable {
     let routines: any RoutineRepository
     let routineRunner: RoutineRunner
     let scenes: any SceneRepository
+    let sightings: SightingServices
+    let sightingNotifier: SightingNotifier
     /// Nil where iCloud isn't available (previews, the portable Mac download, builds signed without iCloud).
     var cloudSync: CloudSync? = nil
     /// iPhone and iPad only: reaches the home through the Mac hub over Tailscale when away.
@@ -62,6 +64,9 @@ nonisolated struct AppEnvironment: Sendable {
         #endif
         let hub = DeviceHub(connections: connections, devices: devices, factory: factory, hostFinder: hostFinder)
         let routines = GRDBRoutineRepository(database: database)
+        let sightingRepository = GRDBSightingRepository(database: database)
+        let notifier = SightingNotifier(sightings: sightingRepository, devices: devices)
+        let intelligence = CameraIntelligence(detector: VisionSightingDetector(hub: hub), sightings: sightingRepository)
         let cloudSync = containerIdentifier.map { identifier in
             CloudSync(store: SyncStore(database: database), containerIdentifier: identifier) { id in
                 if let connection = try? await connections.connection(id: id) { await hub.refresh(connection) }
@@ -78,8 +83,10 @@ nonisolated struct AppEnvironment: Sendable {
             ]),
             pairing: LivePairing(),
             routines: routines,
-            routineRunner: RoutineRunner(routines: routines, devices: devices, connections: connections, hub: hub, calendar: .autoupdatingCurrent),
+            routineRunner: RoutineRunner(routines: routines, devices: devices, connections: connections, hub: hub, calendar: .autoupdatingCurrent, intelligence: intelligence),
             scenes: GRDBSceneRepository(database: database),
+            sightings: SightingServices(repository: sightingRepository, catalog: { VisionFrameAnalyzer.catalog() }, requestNotifications: { await notifier.requestAuthorization() }),
+            sightingNotifier: notifier,
             cloudSync: cloudSync,
             remoteAccess: remoteAccess
         )
@@ -91,11 +98,13 @@ nonisolated struct AppEnvironment: Sendable {
         let connections = GRDBConnectionRepository(database: database)
         let devices = GRDBDeviceRepository(database: database)
         try database.writer.write { db in
-            for connection in Fixtures.connections { try ConnectionRecord(connection).insert(db) }
-            for device in Fixtures.devices { try DeviceRecord(device).insert(db) }
+            for connection in Fixtures.connections + [Fixtures.camera] { try ConnectionRecord(connection).insert(db) }
+            for device in Fixtures.devices + [Fixtures.cameraDevice] { try DeviceRecord(device).insert(db) }
+            for day in Fixtures.activity(now: .now, calendar: .current) { try ActivityDayRecord(day).insert(db) }
         }
         let hub = DeviceHub(connections: connections, devices: devices, factory: FixtureProviderFactory())
         let routines = GRDBRoutineRepository(database: database)
+        let sightingRepository = GRDBSightingRepository(database: database)
         return AppEnvironment(
             connections: connections,
             devices: devices,
@@ -105,7 +114,9 @@ nonisolated struct AppEnvironment: Sendable {
             pairing: FixturePairing(),
             routines: routines,
             routineRunner: RoutineRunner(routines: routines, devices: devices, connections: connections, hub: hub),
-            scenes: GRDBSceneRepository(database: database)
+            scenes: GRDBSceneRepository(database: database),
+            sightings: SightingServices(repository: sightingRepository, catalog: { SightingLabel.standard + ["bicycle", "bird", "car"] }, requestNotifications: {}),
+            sightingNotifier: SightingNotifier(sightings: sightingRepository, devices: devices)
         )
     }
 }
@@ -116,6 +127,30 @@ nonisolated enum Fixtures {
     static let tapoPlug = Connection(id: "tapo", kind: .tapo, name: "Coffee Maker", host: "192.168.1.30", createdAt: .distantPast)
     static let livingRoomTV = Connection(id: "lg", kind: .lgWebOS, name: "Living Room TV", host: "192.168.1.40", createdAt: .distantPast)
     static let connections = [hueBridge, goveeStrip, tapoPlug, livingRoomTV]
+    /// Preview only, kept out of `connections` so tests that count devices don't change.
+    static let camera = Connection(id: "camera", kind: .tapoCamera, name: "Living Room Camera", host: "192.168.1.60", createdAt: .distantPast)
+    static let cameraDevice = Device(
+        connectionID: camera.id, nativeID: "C211", name: camera.name, kind: .camera,
+        capabilities: [.video, .panTilt, .motion], state: DeviceState(isOn: true)
+    )
+
+    /// A week of a dog busy in the morning and evening, and a cat at night.
+    static func activity(now: Date, calendar: Calendar) -> [ActivityDay] {
+        let habits: [(label: String, hours: [Int: Int])] = [
+            (SightingLabel.dog, [7: 3, 8: 4, 9: 1, 13: 1, 18: 2, 19: 3]),
+            (SightingLabel.cat, [0: 1, 2: 2, 3: 1, 22: 1, 23: 2]),
+            (SightingLabel.person, [8: 1, 19: 2, 20: 1]),
+        ]
+        return (0..<7).flatMap { offset -> [ActivityDay] in
+            let date = calendar.date(byAdding: .day, value: -offset, to: now) ?? now
+            return habits.map { habit in
+                var counts = Array(repeating: 0, count: 24)
+                for (hour, count) in habit.hours { counts[hour] = max(0, count - (offset + hour) % 2) }
+                let lastSeen = offset == 0 ? now.addingTimeInterval(-Double(habit.hours.count) * 600) : calendar.date(bySettingHour: habit.hours.keys.max() ?? 0, minute: 0, second: 0, of: date) ?? date
+                return ActivityDay(cameraID: cameraDevice.id, label: habit.label, day: ActivityDay.dayKey(for: date, calendar: calendar), hourCounts: counts, lastSeenAt: lastSeen)
+            }
+        }
+    }
 
     static let devices: [Device] = [
         Device(
@@ -154,7 +189,7 @@ nonisolated enum Fixtures {
 
 nonisolated struct FixtureProviderFactory: DeviceProviderFactory {
     func makeProvider(for connection: Connection) throws -> any DeviceProvider {
-        FixtureProvider(devices: Fixtures.devices.filter { $0.connectionID == connection.id })
+        FixtureProvider(devices: (Fixtures.devices + [Fixtures.cameraDevice]).filter { $0.connectionID == connection.id })
     }
 }
 

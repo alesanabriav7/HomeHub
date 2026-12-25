@@ -68,10 +68,10 @@ import Testing
     }
 
     @Test func whatArrivesFromICloudIsAppliedWithoutEchoingBack() async throws {
-        let payload = try SyncStore.encode(ConnectionPayload(kind: .hue, name: "Bridge", host: "192.168.8.199", createdAt: .distantPast))
+        let payload = try SyncStore.encode(ConnectionPayload(kind: .hue, name: "Bridge", host: "192.168.1.199", createdAt: .distantPast))
         let refresh = try await store.applyRemote(recordName: "Connection/remote", payload: payload, systemFields: nil)
         #expect(refresh == "remote")
-        #expect(try await connections.connection(id: "remote")?.host == "192.168.8.199")
+        #expect(try await connections.connection(id: "remote")?.host == "192.168.1.199")
         #expect(try await store.changes() == SyncChanges())
 
         try await store.applyRemoteDeletion(recordName: "Connection/remote")
@@ -122,20 +122,20 @@ import Testing
 
     @Test func theSameBridgeAddedOnTwoDevicesEndsUpOnce() async throws {
         // This device added it later than the other one did.
-        let mine = Connection(id: "mine", kind: .hue, name: "Bridge", host: "192.168.8.199", createdAt: Date(timeIntervalSince1970: 2_000))
+        let mine = Connection(id: "mine", kind: .hue, name: "Bridge", host: "192.168.1.199", createdAt: Date(timeIntervalSince1970: 2_000))
         try await connections.save(mine)
         try await uploadAll()
-        let older = try SyncStore.encode(ConnectionPayload(kind: .hue, name: "Bridge", host: "192.168.8.199", createdAt: Date(timeIntervalSince1970: 1_000)))
+        let older = try SyncStore.encode(ConnectionPayload(kind: .hue, name: "Bridge", host: "192.168.1.199", createdAt: Date(timeIntervalSince1970: 1_000)))
         try await store.applyRemote(recordName: "Connection/theirs", payload: older, systemFields: nil)
         #expect(try await connections.all().map(\.id) == ["theirs"])
         #expect(try await store.changes() == SyncChanges(deletes: ["Connection/mine"]))
     }
 
     @Test func aNewerTwinFromICloudIsDroppedEverywhere() async throws {
-        let mine = Connection(id: "mine", kind: .hue, name: "Bridge", host: "192.168.8.199", createdAt: Date(timeIntervalSince1970: 1_000))
+        let mine = Connection(id: "mine", kind: .hue, name: "Bridge", host: "192.168.1.199", createdAt: Date(timeIntervalSince1970: 1_000))
         try await connections.save(mine)
         try await uploadAll()
-        let newer = try SyncStore.encode(ConnectionPayload(kind: .hue, name: "Bridge", host: "192.168.8.199", createdAt: Date(timeIntervalSince1970: 2_000)))
+        let newer = try SyncStore.encode(ConnectionPayload(kind: .hue, name: "Bridge", host: "192.168.1.199", createdAt: Date(timeIntervalSince1970: 2_000)))
         #expect(try await store.applyRemote(recordName: "Connection/theirs", payload: newer, systemFields: nil) == nil)
         #expect(try await connections.all().map(\.id) == ["mine"])
         #expect(try await store.changes() == SyncChanges(deletes: ["Connection/theirs"]))

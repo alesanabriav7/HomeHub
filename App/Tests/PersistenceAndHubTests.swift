@@ -9,7 +9,7 @@ struct AppDatabaseTests {
         try AppDatabase.migrator.migrate(queue)
         try AppDatabase.migrator.migrate(queue)
         let applied = try queue.read { try AppDatabase.migrator.appliedIdentifiers($0) }
-        #expect(applied == ["v1_createConnectionAndDevice", "v2_createRoutine", "v3_createScene", "v4_addDeviceCustomName", "v5_addDeviceInfo", "v6_addRoutineTemperature", "v7_createCloudSync", "v8_addRoutineMotion"])
+        #expect(applied == ["v1_createConnectionAndDevice", "v2_createRoutine", "v3_createScene", "v4_addDeviceCustomName", "v5_addDeviceInfo", "v6_addRoutineTemperature", "v7_createCloudSync", "v8_addRoutineMotion", "v9_createSightings", "v10_createSightingEvidence"])
     }
 
     @Test func opensOnDiskInAFolderWithSpaces() throws {

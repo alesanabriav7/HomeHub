@@ -6,12 +6,13 @@ struct DeviceDetailView: View {
     var account: String?
     let send: (DeviceCommand, Device) async -> Void
     var liveStream: (Device) async throws -> CameraStream = { _ in throw DeviceHubError.unsupported(.video) }
+    var sightings: SightingServices?
 
     var body: some View {
         if let device {
             let facts = DeviceFacts(device: device, connection: connection, account: account)
             if device.kind == .camera {
-                CameraControls(device: device, facts: facts, send: send, liveStream: liveStream)
+                CameraControls(device: device, facts: facts, send: send, liveStream: liveStream, sightings: sightings)
             } else if device.kind == .tv {
                 TVControls(device: device, facts: facts, send: send)
             } else {

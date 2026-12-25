@@ -32,6 +32,13 @@ nonisolated struct HomeControl: Sendable {
         try await devices.all()
     }
 
+    /// Every device, reading again first the ones out of date: Home only polls while it's on screen.
+    /// A device that takes too long to answer keeps its last known state.
+    func currentDevices() async throws -> [Device] {
+        await withDeadline(.seconds(3), fallback: ()) { try? await hub.refreshDue() }
+        return try await allDevices()
+    }
+
     /// Matches a device ID first, then a name (ignoring case and accents).
     func device(matching idOrName: String) async throws -> Device {
         let all = try await allDevices()

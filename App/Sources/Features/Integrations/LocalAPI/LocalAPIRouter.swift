@@ -44,8 +44,9 @@ nonisolated struct LocalAPIRouter: Sendable {
         case ("GET", 1, "status"):
             return .json(["name": "HomeHub", "api": 1])
         case ("GET", 1, "devices"):
-            return .json(try await control.allDevices().map(DeviceJSON.object))
+            return .json(try await control.currentDevices().map(DeviceJSON.object))
         case ("GET", 2, "devices"):
+            _ = try await control.currentDevices()
             return .json(DeviceJSON.object(try await control.device(matching: path[1])))
         case ("POST", 2, "devices"):
             let device = try await control.device(matching: path[1])

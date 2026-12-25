@@ -133,27 +133,30 @@ final class HomeViewModel {
     }
 
     func refresh() async {
+        // A device that doesn't answer shows "No Response" on its tile and explains why in its detail,
+        // like Apple Home: a TV that's off isn't worth an alert every time Home refreshes.
+        await reportingFailure { _ = try await self.hub.refreshAll() }
+    }
+
+    private func reportingFailure(_ refresh: () async throws -> Void) async {
         do {
-            // A device that doesn't answer shows "No Response" on its tile and explains why in its detail,
-            // like Apple Home: a TV that's off isn't worth an alert every time Home refreshes.
-            _ = try await hub.refreshAll()
+            try await refresh()
         } catch {
             Log.home.error("Refresh failed: \(String(describing: error), privacy: .public)")
             errorMessage = String(localized: "Couldn't refresh your devices.")
         }
     }
 
-    /// How often Home re-reads devices that don't push their changes (Tapo, Govee, TVs), and Hue as a backstop.
+    /// How often Home looks for devices due for another read (`DeviceHub.pollInterval`).
     static let pollInterval: Duration = .seconds(30)
 
-    /// Keeps Home current while it's in the foreground: a refresh now, then a poll that also picks up
+    /// Keeps Home current while it's on screen: reads what's out of date now, then polls, which also picks up
     /// a key that arrived late from iCloud Keychain. Returns when the task is cancelled.
     func keepFresh() async {
-        await refresh()
         while !Task.isCancelled {
-            try? await Task.sleep(for: Self.pollInterval)
-            guard !Task.isCancelled else { return }
-            await refresh()
+            await reportingFailure { try await self.hub.refreshDue() }
+            // The tolerance lets the system wake up once for this and other timers.
+            try? await Task.sleep(for: Self.pollInterval, tolerance: .seconds(5))
         }
     }
 
@@ -176,6 +179,11 @@ final class HomeViewModel {
 
     func liveStream(of device: Device) async throws -> CameraStream {
         try await hub.liveStream(of: device)
+    }
+
+    /// The lighter stream, for a tile on Home.
+    func previewStream(of device: Device) async throws -> CameraStream {
+        try await hub.analysisStream(of: device)
     }
 
     /// TVs take a few seconds to wake or sleep; read their real state once they settle.

@@ -20,6 +20,12 @@ actor DeviceHub {
     private var refreshesInFlight: [Connection.ID: Task<Bool, Never>] = [:]
     /// Counts commands per connection, so a read that overlapped one doesn't save the state from before it.
     private var commandsSent: [Connection.ID: Int] = [:]
+    /// When each connection was last read, to pace the next one.
+    private var lastRead: [Connection.ID: ContinuousClock.Instant] = [:]
+    /// How many reads in a row a device left unanswered. A missing key isn't one: it may arrive from iCloud any moment.
+    private var unanswered: [Connection.ID: Int] = [:]
+    /// Connections pushing their changes right now.
+    private var streaming: Set<Connection.ID> = []
 
     /// A device whose address stopped answering is looked for again at most this often.
     static let relocationInterval: Duration = .seconds(600)
@@ -40,7 +46,30 @@ actor DeviceHub {
 
     /// Returns the connections that failed; their devices stay cached and are marked unreachable.
     func refreshAll() async throws -> [Connection] {
-        let all = try await connections.all()
+        try await refresh(connections.all())
+    }
+
+    /// Re-reads only the connections whose turn it is (`pollInterval`), so polling costs the radios as little as it can.
+    func refreshDue() async throws {
+        let due = try await connections.all().filter { connection in
+            guard let last = lastRead[connection.id] else { return true }
+            let interval = Self.pollInterval(for: connection.kind, isStreaming: streaming.contains(connection.id), unanswered: unanswered[connection.id, default: 0])
+            // A little early counts: a read that took a moment would otherwise wait for a whole extra round.
+            return ContinuousClock.now - last >= interval - .seconds(5)
+        }
+        guard !due.isEmpty else { return }
+        _ = await refresh(due)
+    }
+
+    /// How old a reading may get. Pushed changes only need a backstop, connecting over Bluetooth takes seconds of radio
+    /// each time, and a device that keeps silent is tried less often.
+    static func pollInterval(for kind: ProviderKind, isStreaming: Bool, unanswered: Int) -> Duration {
+        if unanswered > 0 { return .seconds(max(kind == .goveeBluetooth ? 120 : 30, 30 << min(unanswered - 1, 2))) }
+        if isStreaming { return .seconds(300) }
+        return kind == .goveeBluetooth ? .seconds(120) : .seconds(30)
+    }
+
+    private func refresh(_ all: [Connection]) async -> [Connection] {
         Log.hub.info("Refreshing \(all.count) connections")
         var failed: [Connection] = []
         await withTaskGroup(of: Connection?.self) { group in
@@ -64,6 +93,8 @@ actor DeviceHub {
         refreshesInFlight[connection.id] = running
         let refreshed = await running.value
         refreshesInFlight[connection.id] = nil
+        lastRead[connection.id] = .now
+        if refreshed { unanswered[connection.id] = nil }
         return refreshed
     }
 
@@ -86,6 +117,7 @@ actor DeviceHub {
             Log.hub.error("Refresh failed for \(connection.kind.rawValue, privacy: .public) '\(connection.name, privacy: .public)' at \(connection.host, privacy: .public) after \(started.elapsedMilliseconds) ms (\(issue.rawValue, privacy: .public)): \(String(describing: error), privacy: .public)")
             discardProvider(for: connection.id)
             if issue == .noResponse, await relocate(connection) { return true }
+            unanswered[connection.id] = issue == .noResponse ? unanswered[connection.id, default: 0] + 1 : nil
             try? await devices.markUnreachable(connectionID: connection.id, issue: issue)
             return false
         }
@@ -154,9 +186,10 @@ actor DeviceHub {
         while !Task.isCancelled {
             guard let connection = try? await connections.connection(id: id) else { return }
             do {
+                defer { streaming.remove(id) }
                 guard let provider = try provider(for: connection) as? any ChangeStreaming else { return }
                 try await provider.streamChanges { [weak self] in
-                    Task { await self?.refreshSoon(id) }
+                    Task { await self?.streamChanged(id) }
                 }
                 failures = 0
             } catch {
@@ -166,6 +199,11 @@ actor DeviceHub {
             }
             try? await Task.sleep(for: .seconds(min(60, 1 << min(failures, 6))))
         }
+    }
+
+    private func streamChanged(_ id: Connection.ID) async {
+        streaming.insert(id)
+        await refreshSoon(id)
     }
 
     /// Coalesces a burst of pushed changes (a dimmer being dragged) into one refresh.
@@ -207,6 +245,11 @@ actor DeviceHub {
         try await camera(of: device).liveStream()
     }
 
+    /// A lighter stream, for Home's tiles and for recognizing what the camera sees.
+    func analysisStream(of device: Device) async throws -> CameraStream {
+        try await camera(of: device).analysisStream()
+    }
+
     /// The camera's motion, from a subscription of its own; ends or throws when the camera stops answering.
     func motionEvents(of device: Device) async throws -> AsyncThrowingStream<Bool, any Error> {
         try await camera(of: device).motionEvents()
@@ -220,6 +263,8 @@ actor DeviceHub {
 
     func forget(_ connectionID: Connection.ID) {
         discardProvider(for: connectionID)
+        lastRead[connectionID] = nil
+        unanswered[connectionID] = nil
     }
 
     /// Drops every cached provider, so the next command or read makes new ones (after the route to the home changed).
