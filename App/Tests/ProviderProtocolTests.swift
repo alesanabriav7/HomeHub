@@ -26,6 +26,29 @@ struct HueTests {
         #expect(String(decoding: try HueLightMapper.body(for: .setBrightness(0.42)), as: UTF8.self) == #"{"dimming":{"brightness":42},"on":{"on":true}}"#)
     }
 
+    @Test func readsAndSetsColorTemperature() throws {
+        let json = """
+        {"errors":[],"data":[
+          {"id":"w","metadata":{"name":"White"},"on":{"on":true},"color_temperature":{"mirek":370,"mirek_valid":true,"mirek_schema":{"mirek_minimum":153,"mirek_maximum":454}}},
+          {"id":"c","metadata":{"name":"Color"},"on":{"on":true},"color":{"xy":{"x":0.6,"y":0.3}},"color_temperature":{"mirek":null,"mirek_valid":false,"mirek_schema":{"mirek_minimum":153,"mirek_maximum":500}}}
+        ]}
+        """
+        let devices = try HueLightMapper.devices(from: Data(json.utf8), connectionID: "c")
+
+        #expect(devices[0].capabilities == [.power, .colorTemperature])
+        #expect(devices[0].state.colorTemperature == 2_703)
+        #expect(devices[0].info.colorTemperatureRange == 2_203...6_536)
+        #expect(devices[1].capabilities == [.power, .color, .colorTemperature])
+        #expect(devices[1].state.colorTemperature == nil)
+
+        let command = DeviceCommand.setColorTemperature(2_703)
+        #expect(String(decoding: try HueLightMapper.body(for: command), as: UTF8.self) == #"{"color_temperature":{"mirek":370},"on":{"on":true}}"#)
+        #expect(String(decoding: try HueLightMapper.body(for: .setColorTemperature(9_000)), as: UTF8.self) == #"{"color_temperature":{"mirek":153},"on":{"on":true}}"#)
+        let white = command.applied(to: devices[1].state)
+        #expect(white.colorTemperature == 2_703)
+        #expect(DeviceCommand.setColor(RGBColor(red: 1, green: 0, blue: 0)).applied(to: white).colorTemperature == nil)
+    }
+
     @Test func pairingResponses() throws {
         #expect(try HueLinkButtonPairing.applicationKey(from: Data(#"[{"success":{"username":"KEY","clientkey":"X"}}]"#.utf8)) == "KEY")
         #expect(throws: HuePairingError.linkButtonNotPressed) {

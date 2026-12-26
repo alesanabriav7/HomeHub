@@ -113,12 +113,19 @@ nonisolated enum HueLightMapper {
             struct XY: Decodable { let x: Double; let y: Double }
             let xy: XY
         }
+        struct ColorTemperature: Decodable {
+            struct Schema: Decodable { let mirek_minimum: Int; let mirek_maximum: Int }
+            /// Null while the light shows a color.
+            let mirek: Int?
+            let mirek_schema: Schema?
+        }
 
         let id: String
         let metadata: Metadata
         let on: On
         let dimming: Dimming?
         let color: Color?
+        let color_temperature: ColorTemperature?
     }
 
     static func devices(from data: Data, connectionID: Connection.ID) throws -> [Device] {
@@ -126,6 +133,8 @@ nonisolated enum HueLightMapper {
             var capabilities: Set<Capability> = [.power]
             if light.dimming != nil { capabilities.insert(.brightness) }
             if light.color != nil { capabilities.insert(.color) }
+            if light.color_temperature != nil { capabilities.insert(.colorTemperature) }
+            let kelvin = light.color_temperature?.mirek.map(HueMirek.kelvin)
             return Device(
                 connectionID: connectionID,
                 nativeID: light.id,
@@ -135,9 +144,13 @@ nonisolated enum HueLightMapper {
                 state: DeviceState(
                     isOn: light.on.on,
                     brightness: light.dimming.map { $0.brightness / 100 },
-                    color: light.color.map { HueColor.rgb(x: $0.xy.x, y: $0.xy.y) }
+                    color: light.color.map { HueColor.rgb(x: $0.xy.x, y: $0.xy.y) } ?? kelvin.map(RGBColor.init(kelvin:)),
+                    colorTemperature: kelvin
                 ),
-                info: DeviceInfo(archetype: light.metadata.archetype)
+                info: DeviceInfo(
+                    archetype: light.metadata.archetype,
+                    colorTemperatureRange: light.color_temperature.map { HueMirek.kelvinRange($0.mirek_schema) }
+                )
             )
         }
     }
@@ -150,10 +163,31 @@ nonisolated enum HueLightMapper {
             ["on": ["on": true], "dimming": ["brightness": (min(max(value, 0), 1) * 100).rounded()]]
         case .setColor(let color):
             ["on": ["on": true], "color": ["xy": HueColor.xy(color)]]
+        case .setColorTemperature(let kelvin):
+            ["on": ["on": true], "color_temperature": ["mirek": HueMirek.mirek(kelvin: kelvin)]]
         default:
             throw DeviceHubError.unsupported(command.requiredCapability)
         }
         return try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
+    }
+}
+
+/// Hue measures whites in mirek (1,000,000 / kelvin): a higher number is a warmer white.
+nonisolated enum HueMirek {
+    /// What the API accepts; each light reports its own, often narrower, range.
+    static let limits = 153...500
+
+    static func kelvin(_ mirek: Int) -> Int { Int((1_000_000 / Double(max(mirek, 1))).rounded()) }
+
+    static func mirek(kelvin: Int) -> Int {
+        min(max(Int((1_000_000 / Double(max(kelvin, 1))).rounded()), limits.lowerBound), limits.upperBound)
+    }
+
+    static func kelvinRange(_ schema: HueLightMapper.Light.ColorTemperature.Schema?) -> ClosedRange<Int> {
+        guard let schema, 0 < schema.mirek_minimum, schema.mirek_minimum < schema.mirek_maximum else {
+            return kelvin(limits.upperBound)...kelvin(limits.lowerBound)
+        }
+        return kelvin(schema.mirek_maximum)...kelvin(schema.mirek_minimum)
     }
 }
 

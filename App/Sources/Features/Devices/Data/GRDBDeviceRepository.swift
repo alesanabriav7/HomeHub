@@ -74,7 +74,8 @@ nonisolated struct GRDBDeviceRepository: DeviceRepository {
                 if let known = knownInfo[record.id] {
                     record.info = DeviceInfo(
                         model: record.info?.model ?? known.model,
-                        archetype: record.info?.archetype ?? known.archetype
+                        archetype: record.info?.archetype ?? known.archetype,
+                        colorTemperatureRange: record.info?.colorTemperatureRange ?? known.colorTemperatureRange
                     )
                 }
                 return record

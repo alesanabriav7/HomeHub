@@ -12,6 +12,8 @@ nonisolated enum Capability: String, Codable, Hashable, Sendable {
     case power
     case brightness
     case color
+    /// Tunable white, from warm to cool.
+    case colorTemperature
     case volume
     case mute
     case inputs
@@ -74,11 +76,26 @@ nonisolated struct RGBColor: Codable, Hashable, Sendable {
     var blue: Double
 }
 
+extension RGBColor {
+    /// How a white of this temperature looks on screen (Tanner Helland's fit of the black-body curve).
+    nonisolated init(kelvin: Int) {
+        let t = Double(kelvin) / 100
+        func unit(_ value: Double) -> Double { min(max(value / 255, 0), 1) }
+        self.init(
+            red: t <= 66 ? 1 : unit(329.698727446 * pow(t - 60, -0.1332047592)),
+            green: unit(t <= 66 ? 99.4708025861 * log(t) - 161.1195681661 : 288.1221695283 * pow(t - 60, -0.0755148492)),
+            blue: t >= 66 ? 1 : t <= 19 ? 0 : unit(138.5177312231 * log(t - 10) - 305.0447927307)
+        )
+    }
+}
+
 nonisolated struct DeviceState: Codable, Hashable, Sendable {
     var isOn: Bool
     /// 0...1, nil when the device can't dim.
     var brightness: Double?
     var color: RGBColor?
+    /// Kelvin; nil while the light shows a color instead of a white.
+    var colorTemperature: Int?
     var isReachable: Bool = true
     var media: MediaState?
     var climate: ClimateReading?
@@ -149,6 +166,8 @@ nonisolated enum DeviceCommand: Codable, Hashable, Sendable {
     case setPower(Bool)
     case setBrightness(Double)
     case setColor(RGBColor)
+    /// Kelvin.
+    case setColorTemperature(Int)
     case setVolume(Int)
     case stepVolume(up: Bool)
     case setMuted(Bool)
@@ -162,6 +181,7 @@ nonisolated enum DeviceCommand: Codable, Hashable, Sendable {
         case .setPower: .power
         case .setBrightness: .brightness
         case .setColor: .color
+        case .setColorTemperature: .colorTemperature
         case .setVolume, .stepVolume: .volume
         case .setMuted: .mute
         case .selectInput: .inputs
@@ -181,6 +201,11 @@ nonisolated enum DeviceCommand: Codable, Hashable, Sendable {
             state.isOn = true
         case .setColor(let color):
             state.color = color
+            state.colorTemperature = nil
+            state.isOn = true
+        case .setColorTemperature(let kelvin):
+            state.color = RGBColor(kelvin: kelvin)
+            state.colorTemperature = kelvin
             state.isOn = true
         case .setVolume(let volume):
             state.media?.volume = min(max(volume, 0), 100)
@@ -203,6 +228,8 @@ nonisolated struct DeviceInfo: Codable, Hashable, Sendable {
     var model: String?
     /// A product hint from the maker, e.g. Hue's archetype "hue_lightstrip".
     var archetype: String?
+    /// The whites a tunable light can show, in kelvin.
+    var colorTemperatureRange: ClosedRange<Int>?
 }
 
 /// What kind of thing a device physically is, for display.

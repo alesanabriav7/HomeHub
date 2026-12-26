@@ -30,6 +30,8 @@ private struct DeviceControls: View {
     let send: (DeviceCommand, Device) async -> Void
     @State private var brightness: Double
     @State private var color: Color
+    @State private var kelvin: Double
+    @State private var isTuningWhite = false
 
     private static let presets: [(name: LocalizedStringKey, color: RGBColor)] = [
         ("Warm White", RGBColor(red: 1, green: 0.78, blue: 0.5)),
@@ -39,7 +41,7 @@ private struct DeviceControls: View {
         ("Blue", RGBColor(red: 0, green: 0.48, blue: 1)),
     ]
     @State private var chosenPreset: Int?
-    @State private var pendingColor: Task<Void, Never>?
+    @State private var pendingCommand: Task<Void, Never>?
 
     init(device: Device, facts: DeviceFacts, send: @escaping (DeviceCommand, Device) async -> Void) {
         self.device = device
@@ -47,6 +49,7 @@ private struct DeviceControls: View {
         self.send = send
         _brightness = State(initialValue: device.state.brightness ?? 1)
         _color = State(initialValue: device.state.color.map(Color.init) ?? .white)
+        _kelvin = State(initialValue: Double(device.state.colorTemperature ?? 2_700))
     }
 
     private var tint: Color { device.state.color.map(Color.init) ?? device.kind.onTint }
@@ -77,6 +80,19 @@ private struct DeviceControls: View {
                     .sensoryFeedback(.impact(weight: .light), trigger: device.state.isOn)
                 }
 
+                if device.capabilities.contains(.colorTemperature) {
+                    WhiteTemperatureCard(
+                        kelvin: Binding(get: { kelvin }, set: { newValue in
+                            kelvin = newValue
+                            chosenPreset = nil
+                            sendSoon(.setColorTemperature(Int(newValue)))
+                        }),
+                        range: device.info.colorTemperatureRange ?? 2_000...6_500,
+                        isShowingWhite: isTuningWhite || device.state.colorTemperature != nil,
+                        onEditingChanged: { isTuningWhite = $0 }
+                    )
+                }
+
                 if device.capabilities.contains(.color) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Colors")
@@ -87,6 +103,7 @@ private struct DeviceControls: View {
                                 Button {
                                     chosenPreset = index
                                     color = Color(preset.color)
+                                    sendSoon(.setColor(preset.color))
                                 } label: {
                                     Circle()
                                         .fill(Color(preset.color))
@@ -104,24 +121,13 @@ private struct DeviceControls: View {
                                 .accessibilityAddTraits(chosenPreset == index ? .isSelected : [])
                                 Spacer(minLength: 0)
                             }
-                            ColorPicker("Custom Color", selection: $color, supportsOpacity: false)
+                            ColorPicker("Custom Color", selection: customColor, supportsOpacity: false)
                                 .labelsHidden()
                                 .frame(width: 46, height: 46)
                         }
                     }
                     .padding()
                     .hubCard()
-                    .onChange(of: color) { _, newValue in
-                        if let chosenPreset, Color(Self.presets[chosenPreset].color) != newValue { self.chosenPreset = nil }
-                        guard let components = newValue.rgbColor else { return }
-                        // The color wheel reports every frame while dragging; send only the latest, ~12 per second.
-                        pendingColor?.cancel()
-                        pendingColor = Task {
-                            try? await Task.sleep(for: .milliseconds(80))
-                            guard !Task.isCancelled else { return }
-                            await send(.setColor(components), device)
-                        }
-                    }
                 }
 
                 if !device.state.isReachable {
@@ -143,6 +149,27 @@ private struct DeviceControls: View {
         .onChange(of: device.state.brightness) { _, newValue in
             if let newValue { brightness = newValue }
         }
+        .onChange(of: device.state.colorTemperature) { _, newValue in
+            if let newValue, !isTuningWhite { kelvin = Double(newValue) }
+        }
+    }
+
+    private var customColor: Binding<Color> {
+        Binding(get: { color }, set: { newValue in
+            color = newValue
+            chosenPreset = nil
+            if let components = newValue.rgbColor { sendSoon(.setColor(components)) }
+        })
+    }
+
+    /// The color wheel and the white slider report every frame while dragging; send only the latest, ~12 per second.
+    private func sendSoon(_ command: DeviceCommand) {
+        pendingCommand?.cancel()
+        pendingCommand = Task {
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled else { return }
+            await send(command, device)
+        }
     }
 
     private var statusText: String {
@@ -151,6 +178,61 @@ private struct DeviceControls: View {
         guard device.state.isOn else { return String(localized: "Off") }
         guard device.capabilities.contains(.brightness) else { return String(localized: "On") }
         return brightness.formatted(.percent.precision(.fractionLength(0)))
+    }
+}
+
+/// Warm to cool white, over a track that shows the whites it picks.
+private struct WhiteTemperatureCard: View {
+    @Binding var kelvin: Double
+    let range: ClosedRange<Int>
+    /// False while the light shows a color, which has no temperature.
+    let isShowingWhite: Bool
+    let onEditingChanged: (Bool) -> Void
+
+    private var bounds: ClosedRange<Double> { Double(range.lowerBound)...Double(range.upperBound) }
+    private var value: Double { min(max(kelvin, bounds.lowerBound), bounds.upperBound) }
+    private var formatted: String { "\(Int((value / 50).rounded() * 50).formatted()) K" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Temperature")
+                    .font(.headline)
+                Spacer()
+                if isShowingWhite {
+                    Text(formatted)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Slider(value: Binding(get: { value }, set: { kelvin = $0 }), in: bounds) {
+                Text("Temperature")
+            } onEditingChanged: { onEditingChanged($0) }
+                .tint(.clear)
+                .background {
+                    Capsule()
+                        .fill(LinearGradient(colors: gradient, startPoint: .leading, endPoint: .trailing))
+                        .overlay(Capsule().strokeBorder(.separator, lineWidth: 0.5))
+                        .frame(height: 12)
+                }
+                .accessibilityValue(Text(formatted))
+            HStack {
+                Text("Warm")
+                Spacer()
+                Text("Cool")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+        }
+        .padding()
+        .hubCard()
+    }
+
+    private var gradient: [Color] {
+        stride(from: 0.0, through: 1, by: 0.25).map { step in
+            Color(RGBColor(kelvin: Int(bounds.lowerBound + (bounds.upperBound - bounds.lowerBound) * step)))
+        }
     }
 }
 

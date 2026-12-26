@@ -155,8 +155,9 @@ nonisolated enum Fixtures {
     static let devices: [Device] = [
         Device(
             connectionID: hueBridge.id, nativeID: "1", name: "Sofa Lamp", kind: .light,
-            capabilities: [.power, .brightness, .color],
-            state: DeviceState(isOn: true, brightness: 0.8, color: RGBColor(red: 1, green: 0.75, blue: 0.45))
+            capabilities: [.power, .brightness, .color, .colorTemperature],
+            state: DeviceState(isOn: true, brightness: 0.8, color: RGBColor(red: 1, green: 0.75, blue: 0.45), colorTemperature: 2_700),
+            info: DeviceInfo(colorTemperatureRange: 2_000...6_536)
         ),
         Device(
             connectionID: hueBridge.id, nativeID: "2", name: "Ceiling", kind: .light,
